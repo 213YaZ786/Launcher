@@ -56,7 +56,6 @@ import com.yaz.launcher.feature.home.setInsets
 import com.yaz.launcher.ui.component.BoldButton
 import com.yaz.launcher.ui.component.LoadingMark
 import com.yaz.launcher.ui.component.SetupTile
-import com.yaz.launcher.ui.component.SetupTileDialog
 import com.yaz.launcher.ui.component.SetupTileGrid
 import com.yaz.launcher.ui.component.leftText
 import com.yaz.launcher.ui.component.requiredDone
@@ -172,8 +171,6 @@ fun guideTiles(
 fun GuideScreen(onFinish: () -> Unit) {
     val settings: SettingsStore = koinInject()
     val steps = rememberSetupTiles()
-    // The tile whose long press is open (its id), "" when none.
-    var explained by rememberSaveable { mutableStateOf("") }
     val finish = {
         settings.update { it.copy(setupDone = true) }
         onFinish()
@@ -181,11 +178,8 @@ fun GuideScreen(onFinish: () -> Unit) {
     // Back leaves the guide the way Finish does.
     BackHandler(onBack = finish)
 
-    GuideContent(steps, finish) { explained = it.id }
-
-    steps.firstOrNull { it.id == explained }?.let { tile ->
-        SetupTileDialog(tile, onDismiss = { explained = "" })
-    }
+    // The kit's tiles open no pane of text: a long press does what the tap does.
+    GuideContent(steps, finish)
 }
 
 /**
@@ -194,7 +188,7 @@ fun GuideScreen(onFinish: () -> Unit) {
  * https://github.com/213YaZ786/Language/blob/main/app/src/main/java/com/yaz/language/feature/welcome/WelcomeScreen.kt#WelcomeContent
  */
 @Composable
-fun GuideContent(tiles: List<SetupTile>, onFinish: () -> Unit = {}, onExplain: (SetupTile) -> Unit = {}) {
+fun GuideContent(tiles: List<SetupTile>, onFinish: () -> Unit = {}) {
     val steps = tiles
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -224,7 +218,7 @@ fun GuideContent(tiles: List<SetupTile>, onFinish: () -> Unit = {}, onExplain: (
             Spacer(Modifier.height(8.dp))
             Text(steps.leftText(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(Modifier.height(24.dp))
-            SetupTileGrid(steps, onExplain)
+            SetupTileGrid(steps)
 
             Spacer(Modifier.height(32.dp))
             val ready = steps.requiredDone()

@@ -9,7 +9,7 @@ package com.yaz.launcher.ui.component
 // Added to Store's: a long press (combinedClickable, https://developer.android.com/develop/ui/compose/touch-input/pointer-input/tap-and-press).
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -30,10 +30,13 @@ import kotlinx.coroutines.delay
 fun Modifier.entrancePop(seen: MutableSet<String>, key: String, index: Int = 0): Modifier = composed {
     val first = remember { seen.add(key) }
     val pop = remember { Animatable(if (first) 0f else 1f) }
+    // The pop is mostly a scale: the theme's default spatial spring (Material 3 Expressive's motion scheme, its bounce) in place of the
+    // hand-set one of damping 0.6 and stiffness 420.
+    val popSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     LaunchedEffect(Unit) {
         if (pop.value < 1f) {
             delay(index.coerceIn(0, 8) * 30L)
-            pop.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 420f))
+            pop.animateTo(1f, popSpec)
         }
     }
     graphicsLayer {
@@ -58,7 +61,8 @@ fun Modifier.sinkClickable(
     val haptics = rememberHaptics()
     val press = remember { MutableInteractionSource() }
     val pressed by press.collectIsPressedAsState()
-    val sink by animateFloatAsState(if (pressed) depth else 1f, spring(dampingRatio = 0.45f, stiffness = 700f), label = "sink")
+    // The press is a scale: the theme's fast spatial spring (Material 3 Expressive's motion scheme) in place of damping 0.45, stiffness 700.
+    val sink by animateFloatAsState(if (pressed) depth else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "sink")
     graphicsLayer {
         scaleX = sink
         scaleY = sink

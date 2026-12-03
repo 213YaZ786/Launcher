@@ -1,11 +1,19 @@
 package com.yaz.launcher
 
-// The screens as drawn on a phone and a tablet, by day and by night, compared with the pictures kept in src/test/screenshots: a block moved
-// or cut in two fails the build. Taken from Store's StoreScreenshotTest (https://github.com/213YaZ786/Store/blob/main/app/src/test/java/com/yaz/store/StoreScreenshotTest.kt),
-// itself SMS's PersonPageScreenshotTest and Now in Android's captureForDevice
-// (https://github.com/android/nowinandroid, core/screenshot-testing/.../ScreenshotHelper.kt): the screen's size set through Robolectric's
-// qualifiers, inspection mode on, one picture each (Roborazzi, https://github.com/takahirom/roborazzi).
+// The screens as drawn on a phone and a tablet, by day and by night, with Glass effects off, at 200 % text and on a 360 dp phone, compared with
+// the pictures kept in src/test/screenshots: a block moved or cut in two fails the build. From Now in Android's screenshot helper
+// (https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt):
+// the screen's size set through Robolectric's qualifiers, inspection mode on, one picture each, pixel for pixel (Roborazzi,
+// https://github.com/takahirom/roborazzi). Every page is the app's own composable: Home and its panels over fixed apps, Settings as it opens and
+// with each section open, Activities over a package given to Robolectric's package manager, Hidden apps, the guide read from the system.
 // The home is the wallpaper: a plain gradient stands for it here.
+import android.app.AppOpsManager
+import android.app.NotificationManager
+import android.app.role.RoleManager
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.os.Process
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -15,75 +23,190 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.yaz.launcher.data.apps.LauncherState
+import com.yaz.launcher.data.notify.NotificationDots
 import com.yaz.launcher.data.settings.PanelKind
+import com.yaz.launcher.data.settings.PinnedActivity
+import com.yaz.launcher.data.settings.SettingsStore
 import com.yaz.launcher.data.settings.ThemeMode
-import com.yaz.launcher.feature.home.PanelLayout
+import com.yaz.launcher.di.appModule
+import com.yaz.launcher.feature.activities.ActivitiesScreen
+import com.yaz.launcher.feature.hidden.HiddenAppsContent
 import com.yaz.launcher.feature.home.Fixtures
 import com.yaz.launcher.feature.home.HomeActions
 import com.yaz.launcher.feature.home.HomeContent
 import com.yaz.launcher.feature.home.Panel
-import com.yaz.launcher.feature.hidden.HiddenAppsContent
+import com.yaz.launcher.feature.home.PanelLayout
+import com.yaz.launcher.feature.settings.SettingsScreen
 import com.yaz.launcher.feature.setup.GuideContent
+import com.yaz.launcher.feature.setup.GuideScreen
 import com.yaz.launcher.feature.setup.guideTiles
+import com.yaz.launcher.ui.glass.LocalGlass
+import com.yaz.launcher.ui.glass.rememberGlassLook
 import com.yaz.launcher.ui.theme.AppTheme
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.context.GlobalContext
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-// A plain Application: the app's own starts Koin, which a second test would start again.
+// A plain Application: the app's own starts Koin at its creation, which a second test would start again; Koin is started per test below instead.
 @Config(application = android.app.Application::class, sdk = [36])
 class LauncherScreenshotTest {
 
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    // Now in Android's DefaultTestDevices, phone and tablet.
+    // Settings, Activities and the guide read their stores through Koin: started with the app's own module, whose stores read an empty files
+    // folder and so give the defaults, as Koin's test guide starts and stops it around each test (https://insert-koin.io/docs/reference/koin-test/testing).
+    @Before
+    fun startKoinOnce() {
+        startKoin {
+            androidContext(compose.activity.applicationContext)
+            modules(appModule)
+        }
+    }
+
+    @After
+    fun stopKoinAgain() = stopKoin()
+
+    // Now in Android's DefaultTestDevices, phone and tablet, by Robolectric's qualifiers.
     private val devices = listOf(
         "phone" to "w411dp-h914dp-420dpi",
         "tablet" to "w1280dp-h800dp-320dpi"
     )
 
-    private val options = RoborazziOptions(
-        // Pixel-perfect, as Now in Android's DefaultRoborazziOptions: a word changed is a change.
+    // The edge pictures, phone by day only: the 200 % font and the narrowest phone of the suite.
+    private val edges = listOf(
+        Triple("font200", "w411dp-h914dp-420dpi", 2f),
+        Triple("narrow", "w360dp-h760dp-xhdpi", 1f)
+    )
+
+    // DefaultRoborazziOptions: pixel-perfect matching, PNGs at half size.
+    private val roborazziOptions = RoborazziOptions(
         compareOptions = RoborazziOptions.CompareOptions(changeThreshold = 0f),
         recordOptions = RoborazziOptions.RecordOptions(resizeScale = 0.5)
     )
 
-    // As captureForDevice: the qualifiers first, then the content set on the activity again.
-    // [rtl] draws the screen right to left, on the phone by day only (one picture): the qualifiers ar and ldrtl set the configuration's locale and layout
-    // direction, which the windows (the edge tabs' dialogs) and Compose's LocalLayoutDirection both follow, as on a phone set to Arabic.
-    private fun capture(name: String, rtl: Boolean = false, body: @Composable () -> Unit) {
-        (if (rtl) devices.take(1) else devices).forEach { (device, qualifiers) ->
-            RuntimeEnvironment.setQualifiers(if (rtl) "ar-ldrtl-$qualifiers" else qualifiers)
-            (if (rtl) listOf(false) else listOf(false, true)).forEach { night ->
-                compose.activity.setContent {
-                    CompositionLocalProvider(LocalInspectionMode provides true) {
-                        AppTheme(darkTheme = night, dynamicColor = false) {
-                            // As AppSurface gives the app's windows: text takes the theme's colour, or it falls to black at night.
-                            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-                                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { body() }
-                            }
+    // The activity keeps the saved state of the screen drawn before (a section opened): a key per picture gives each its own.
+    private var pictures = 0
+
+    /**
+     * Every variant of one screen: phone and tablet by day and by night, the phone again with Glass effects off (`_plain`), then the 200 % font and
+     * the 360 dp phone (`_edge_*`). [rtl] draws the phone by day only, in Arabic right to left (the qualifiers ar and ldrtl set the configuration's
+     * locale and layout direction, which the edge tabs' windows and Compose's LocalLayoutDirection both follow). [interact] taps what the picture
+     * shows opened once the screen has settled. [held] stops the test clock for a page whose mark never rests (an infinite animation keeps
+     * waitForIdle busy for ever): the clock moves by hand, half a second, so the page is drawn once settled.
+     * Ported from captureMultiDevice of
+     * https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
+     * not ported: captureMultiTheme and generateDescription (the dynamic colour and Android theme pairs: Launcher draws its own scheme only),
+     * extractSpecs and TestDeviceSpecs (the devices are written as qualifiers), DefaultTestDevices' foldable (none of the suite's variants), and
+     * captureForDevice's checkRoboAccessibility (the roborazzi-accessibility-check library is not in the shared catalogue).
+     */
+    private fun captureMultiDevice(
+        screenshotName: String,
+        rtl: Boolean = false,
+        held: Boolean = false,
+        interact: () -> Unit = {},
+        body: @Composable () -> Unit
+    ) {
+        if (rtl) {
+            val (deviceName, qualifiers) = devices.first()
+            captureForDevice("ar-ldrtl-$qualifiers", "src/test/screenshots/${screenshotName}_${deviceName}_light.png", false, false, held, interact, body)
+            return
+        }
+        devices.forEach { (deviceName, qualifiers) ->
+            listOf(false, true).forEach { darkMode ->
+                captureForDevice(qualifiers, "src/test/screenshots/${screenshotName}_${deviceName}_${if (darkMode) "dark" else "light"}.png", darkMode, false, held, interact, body)
+            }
+        }
+        val (deviceName, qualifiers) = devices.first()
+        listOf(false, true).forEach { darkMode ->
+            captureForDevice(qualifiers, "src/test/screenshots/${screenshotName}_plain_${deviceName}_${if (darkMode) "dark" else "light"}.png", darkMode, true, held, interact, body)
+        }
+        val savedFontScale = RuntimeEnvironment.getFontScale()
+        try {
+            edges.forEach { (edge, edgeQualifiers, fontScale) ->
+                RuntimeEnvironment.setFontScale(fontScale)
+                captureForDevice(edgeQualifiers, "src/test/screenshots/${screenshotName}_edge_${edge}.png", false, false, held, interact, body)
+            }
+        } finally {
+            if (RuntimeEnvironment.getFontScale() != savedFontScale) RuntimeEnvironment.setFontScale(savedFontScale)
+        }
+    }
+
+    /**
+     * One picture: the qualifiers set first, then the content set on the activity again in the frame AppSurface gives every window (AppTheme,
+     * the quiet glass look or none when [plain], the theme's content colour).
+     * Ported from captureForDevice of
+     * https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureForDevice
+     * not ported: DeviceConfigurationOverride.DarkMode (AppTheme takes the dark flag itself) and the accessibility checks (see above).
+     */
+    private fun captureForDevice(
+        qualifiers: String,
+        path: String,
+        darkMode: Boolean,
+        plain: Boolean,
+        held: Boolean,
+        interact: () -> Unit,
+        body: @Composable () -> Unit
+    ) {
+        RuntimeEnvironment.setQualifiers(qualifiers)
+        val picture = pictures++
+        compose.mainClock.autoAdvance = !held
+        compose.activity.setContent {
+            CompositionLocalProvider(LocalInspectionMode provides true) {
+                AppTheme(darkTheme = darkMode, dynamicColor = false) {
+                    val look = rememberGlassLook(MaterialTheme.colorScheme, !plain, quiet = true)
+                    CompositionLocalProvider(LocalGlass provides look, LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                        key(picture) {
+                            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { body() }
                         }
                     }
                 }
-                compose.waitForIdle()
-                compose.onRoot().captureRoboImage("src/test/screenshots/${name}_${device}_${if (night) "dark" else "light"}.png", roborazziOptions = options)
             }
         }
+        settle(held)
+        interact()
+        settle(held)
+        compose.onRoot().captureRoboImage(path, roborazziOptions = roborazziOptions)
+    }
+
+    private fun settle(held: Boolean) {
+        if (held) compose.mainClock.advanceTimeBy(500L) else compose.waitForIdle()
+    }
+
+    // A node found by its text, as Compose's testing guide taps one; on a tablet a section's name is on its row and on its page, so the first.
+    private fun tap(text: String) {
+        compose.onAllNodesWithText(text).onFirst().performClick()
+    }
+
+    // Waits for a text drawn after a load off the main thread (Activities reads the package on the IO dispatcher).
+    private fun waitFor(text: String) {
+        compose.waitUntil(10_000L) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
 
     // A stand-in for the wallpaper behind the panels.
@@ -95,67 +218,80 @@ class LauncherScreenshotTest {
         )
     }
 
+    // The forty apps with the names that try a layout: one letter, an Arabic name and the longest of the list.
+    private val edgeNames: LauncherState = Fixtures.full.copy(
+        apps = Fixtures.full.apps.mapIndexed { i, app ->
+            when (i) {
+                1 -> app.copy(label = "X")
+                4 -> app.copy(label = "المصحف الشريف برواية حفص")
+                else -> app
+            }
+        }
+    )
+
+    // ---- Home and its panels.
+
     @Test
-    fun home() = capture("home") {
+    fun home() = captureMultiDevice("home") {
         Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions()) }
     }
 
     // Right to left (Arabic): the panels and the tabs stay on the edge their swipe comes from, the text and the apps read right to left. Robolectric
     // places a dialog window's Gravity.START on the left whatever the configuration, so the tab (a dialog window) shows on the left here; on a phone
-    // the window manager reads the configuration (WindowState.isRtl) and puts it on the right. Taken as the
-    // screens above are (Store's StoreScreenshotTest, https://github.com/213YaZ786/Store/blob/main/app/src/test/java/com/yaz/store/StoreScreenshotTest.kt).
+    // the window manager reads the configuration (WindowState.isRtl) and puts it on the right.
     @Test
-    fun homeRightToLeft() = capture("home_rtl", rtl = true) {
+    fun homeRightToLeft() = captureMultiDevice("home_rtl", rtl = true) {
         Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions()) }
     }
 
-    // Same source: Store's StoreScreenshotTest (https://github.com/213YaZ786/Store/blob/main/app/src/test/java/com/yaz/store/StoreScreenshotTest.kt).
     @Test
-    fun appsPanelRightToLeft() = capture("apps_panel_rtl", rtl = true) {
-        Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
+    fun appsPanelRightToLeft() = captureMultiDevice("apps_panel_rtl", rtl = true) {
+        Wallpaper { HomeContent(edgeNames, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
     }
 
     @Test
-    fun appsPanel() = capture("apps_panel") {
+    fun appsPanel() = captureMultiDevice("apps_panel") {
         Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
     }
 
-    // The work profile running and the private space locked, then the work profile paused and the private space unlocked; one picture each, taken
-    // as the screens above are (Store's StoreScreenshotTest, https://github.com/213YaZ786/Store/blob/main/app/src/test/java/com/yaz/store/StoreScreenshotTest.kt).
+    // Forty apps with a one-letter name, an Arabic name and the longest name of the list.
     @Test
-    fun appsPanelWithProfiles() = capture("apps_panel_profiles") {
+    fun appsPanelNames() = captureMultiDevice("apps_panel_names") {
+        Wallpaper { HomeContent(edgeNames, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
+    }
+
+    // The work profile running and the private space locked, then the work profile paused and the private space unlocked.
+    @Test
+    fun appsPanelWithProfiles() = captureMultiDevice("apps_panel_profiles") {
         Wallpaper { HomeContent(Fixtures.withProfiles, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
     }
 
     @Test
-    fun appsPanelWithPausedWork() = capture("apps_panel_paused_work") {
+    fun appsPanelWithPausedWork() = captureMultiDevice("apps_panel_paused_work") {
         Wallpaper { HomeContent(Fixtures.withPausedWork, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
     }
 
-    // Few apps: each profile starts a new column at its first row; the private space locked shows its header only, then unlocked with its apps. Taken as
-    // the tests above are (Store's StoreScreenshotTest, https://github.com/213YaZ786/Store/blob/main/app/src/test/java/com/yaz/store/StoreScreenshotTest.kt).
+    // Few apps: each profile starts a new column at its first row; the private space locked shows its header only, then unlocked with its apps.
     @Test
-    fun appsPanelWithLockedPrivate() = capture("apps_panel_locked_private") {
+    fun appsPanelWithLockedPrivate() = captureMultiDevice("apps_panel_locked_private") {
         Wallpaper { HomeContent(Fixtures.withLockedPrivate, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
     }
 
     @Test
-    fun appsPanelWithUnlockedPrivate() = capture("apps_panel_unlocked_private") {
+    fun appsPanelWithUnlockedPrivate() = captureMultiDevice("apps_panel_unlocked_private") {
         Wallpaper { HomeContent(Fixtures.withUnlockedPrivate, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
     }
 
-    // Apps given to the swipe up (a vertical grid, screen wide) and to the swipe right (the left panel, the right one mirrored); taken as the
-    // tests above are (Store's StoreScreenshotTest, https://github.com/213YaZ786/Store/blob/main/app/src/test/java/com/yaz/store/StoreScreenshotTest.kt).
+    // Apps given to the swipe up (a vertical grid, screen wide) and to the swipe right (the left panel, the right one mirrored).
     @Test
-    fun appsPanelFromTheBottom() = capture("apps_panel_bottom") {
+    fun appsPanelFromTheBottom() = captureMultiDevice("apps_panel_bottom") {
         Wallpaper {
             HomeContent(Fixtures.withProfiles, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM, layout = PanelLayout(bottom = PanelKind.APPS))
         }
     }
 
-    // Same source: Store's StoreScreenshotTest (https://github.com/213YaZ786/Store/blob/main/app/src/test/java/com/yaz/store/StoreScreenshotTest.kt).
     @Test
-    fun appsPanelFromTheLeft() = capture("apps_panel_left") {
+    fun appsPanelFromTheLeft() = captureMultiDevice("apps_panel_left") {
         Wallpaper {
             HomeContent(
                 Fixtures.withProfiles, ThemeMode.SYSTEM, HomeActions(), initial = Panel.LEFT,
@@ -165,36 +301,168 @@ class LauncherScreenshotTest {
     }
 
     @Test
-    fun recentsPanel() = capture("recents_panel") {
+    fun recentsPanel() = captureMultiDevice("recents_panel") {
         Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
     }
 
     @Test
-    fun recentsWithoutUsageAccess() = capture("recents_no_usage") {
+    fun recentsWithoutUsageAccess() = captureMultiDevice("recents_no_usage") {
         Wallpaper { HomeContent(Fixtures.noUsage, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
     }
 
-    // Two hidden apps, each with its unhide toggle; taken as the tests above are (Store's StoreScreenshotTest,
-    // https://github.com/213YaZ786/Store/blob/main/app/src/test/java/com/yaz/store/StoreScreenshotTest.kt).
+    // ---- Settings, the real screen over the default settings (the store reads an empty files folder).
+
+    private fun settings(screenshotName: String, open: String? = null) =
+        captureMultiDevice(screenshotName, interact = { if (open != null) tap(open) }) {
+            SettingsScreen(onBack = {}, onGuide = {}, onHidden = {})
+        }
+
     @Test
-    fun hiddenApps() = capture("hidden_apps") {
+    fun settingsFolded() = settings("settings")
+
+    @Test
+    fun settingsAppearance() = settings("settings_appearance", open = "Appearance")
+
+    @Test
+    fun settingsLayout() = settings("settings_layout", open = "Layout")
+
+    @Test
+    fun settingsAbout() = settings("settings_about", open = "About")
+
+    // The Glass effects tile on the real Settings page, tapped off and on again: the setting AppSurface reads follows each tap. Found by its text
+    // and clicked as Compose's testing guide does (https://developer.android.com/develop/ui/compose/testing#finders).
+    @Test
+    fun glassSwitchBothWays() {
+        val store = GlobalContext.get().get<SettingsStore>()
+        // The tablet: the open section's tiles sit beside the list, all in view, so the tap lands on the tile.
+        RuntimeEnvironment.setQualifiers(devices.last().second)
+        compose.activity.setContent {
+            AppTheme(darkTheme = false, dynamicColor = false) { SettingsScreen(onBack = {}, onGuide = {}, onHidden = {}) }
+        }
+        compose.waitForIdle()
+        tap("Appearance")
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(store.current.glass)
+        tap("Glass effects")
+        compose.waitForIdle()
+        org.junit.Assert.assertFalse(store.current.glass)
+        tap("Glass effects")
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(store.current.glass)
+    }
+
+    // ---- Hidden apps: the screen's content over fixed apps (the route reads the model, which loads the phone's apps).
+
+    @Test
+    fun hiddenApps() = captureMultiDevice("hidden_apps") {
         HiddenAppsContent(Fixtures.withHidden, onBack = {}, onLaunch = {}, onUnhide = {})
     }
 
+    // A one-letter name, an Arabic name and the longest name of the list, hidden.
     @Test
-    fun guideStart() = capture("guide_start") {
+    fun hiddenAppsNames() = captureMultiDevice("hidden_apps_names") {
+        HiddenAppsContent(edgeNames.copy(hidden = edgeNames.apps.take(5) + edgeNames.apps[22]), onBack = {}, onLaunch = {}, onUnhide = {})
+    }
+
+    @Test
+    fun hiddenAppsEmpty() = captureMultiDevice("hidden_apps_empty") {
+        HiddenAppsContent(Fixtures.full, onBack = {}, onLaunch = {}, onUnhide = {})
+    }
+
+    // ---- Activities: the real screen over a package given to Robolectric's package manager (ShadowPackageManager.installPackage).
+
+    private fun activity(packageName: String, className: String, label: String, exported: Boolean = true, permission: String? = null) =
+        ActivityInfo().apply {
+            this.packageName = packageName
+            name = "$packageName.$className"
+            nonLocalizedLabel = label
+            this.exported = exported
+            enabled = true
+            this.permission = permission
+        }
+
+    private fun install(packageName: String, label: String, activities: List<ActivityInfo>) {
+        val app = ApplicationInfo().apply {
+            this.packageName = packageName
+            nonLocalizedLabel = label
+            name = label
+            enabled = true
+        }
+        activities.forEach { it.applicationInfo = app }
+        val info = PackageInfo().apply {
+            this.packageName = packageName
+            applicationInfo = app
+            this.activities = activities.toTypedArray()
+        }
+        shadowOf(compose.activity.packageManager).installPackage(info)
+    }
+
+    @Test
+    fun activities() {
+        val pkg = "com.example.tools"
+        install(
+            pkg, "Tools",
+            listOf(
+                activity(pkg, "MainActivity", "Tools"),
+                activity(pkg, "settings.AdvancedNetworkDiagnosticsAndCertificateInspectorActivity", "Advanced network diagnostics and certificate inspector"),
+                activity(pkg, "ArabicSettingsActivity", "الإعدادات المتقدمة للشبكة"),
+                activity(pkg, "X", "X"),
+                activity(pkg, "InternalDebugActivity", "Internal debug", exported = false),
+                activity(pkg, "GuardedActivity", "Guarded", permission = "com.example.tools.permission.OPEN")
+            )
+        )
+        // One activity already in the Apps panel, so its row shows the pin.
+        GlobalContext.get().get<SettingsStore>().update { it.copy(pinned = listOf(PinnedActivity(pkg, "$pkg.X", 0L, "X"))) }
+        captureMultiDevice("activities", interact = { waitFor("Internal debug") }) { ActivitiesScreen(pkg, onBack = {}) }
+    }
+
+    @Test
+    fun activitiesEmpty() {
+        install("com.example.empty", "Empty", emptyList())
+        captureMultiDevice("activities_empty", interact = { waitFor("No activities") }) { ActivitiesScreen("com.example.empty", onBack = {}) }
+    }
+
+    // ---- The guide: the real screen, its tiles read from the system as the app reads them.
+
+    private fun guideState(allowed: Boolean) {
+        val context = compose.activity.application
+        shadowOf(context.getSystemService(RoleManager::class.java)).apply {
+            addAvailableRole(RoleManager.ROLE_HOME)
+            // A fresh test holds no role, and the shadow refuses to remove one it does not hold.
+            if (allowed) addHeldRole(RoleManager.ROLE_HOME)
+        }
+        shadowOf(context.getSystemService(AppOpsManager::class.java)).setMode(
+            AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName,
+            if (allowed) AppOpsManager.MODE_ALLOWED else AppOpsManager.MODE_IGNORED
+        )
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationListenerAccessGranted(NotificationDots.component(context), allowed)
+    }
+
+    @Test
+    fun guideFirstRun() {
+        guideState(allowed = false)
+        captureMultiDevice("guide_first_run", held = true) { GuideScreen(onFinish = {}) }
+    }
+
+    @Test
+    fun guideAllAllowed() {
+        guideState(allowed = true)
+        captureMultiDevice("guide_all_allowed", held = true) { GuideScreen(onFinish = {}) }
+    }
+
+    // The guide's content with fixed tiles: nothing done, the home app chosen (Finish open, two left), everything done.
+    @Test
+    fun guideStart() = captureMultiDevice("guide_start", held = true) {
         GuideContent(guideTiles(home = false, usage = false, dots = false))
     }
 
-    // The home app chosen, the offered tiles still open: Finish is open and the count says two left. Taken as the tests above are (Store's StoreScreenshotTest,
-    // https://github.com/213YaZ786/Store/blob/main/app/src/test/java/com/yaz/store/StoreScreenshotTest.kt).
     @Test
-    fun guideHome() = capture("guide_home") {
+    fun guideHome() = captureMultiDevice("guide_home", held = true) {
         GuideContent(guideTiles(home = true, usage = false, dots = false))
     }
 
     @Test
-    fun guideDone() = capture("guide_done") {
+    fun guideDone() = captureMultiDevice("guide_done", held = true) {
         GuideContent(guideTiles(home = true, usage = true, dots = true))
     }
 }

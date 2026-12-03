@@ -139,6 +139,8 @@
     <string name="settings_guide_summary">See the welcome pages again</string>
     <string name="settings_icon_shape">Icon shape</string>
     <string name="settings_themed_icons">Themed icons</string>
+    <string name="settings_glass">Glass effects</string>
+    <string name="settings_glass_summary">Buttons and panes in liquid glass.</string>
     <string name="settings_shape_circle">Circle</string>
     <string name="settings_shape_square">Square</string>
     <string name="settings_shape_cookie_4">Cookie 4</string>

@@ -11,14 +11,18 @@ plugins {
 
 android {
     namespace = "com.yaz.launcher"
-    compileSdk = 37
+    // API 37.1 or newer, which Material 3 1.5.0 compiles against: AGP 9's compileSdk spec with its minor level
+    // (https://developer.android.com/build/releases/gradle-plugin#compileSdk).
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "com.yaz.launcher"
         minSdk = 31
         targetSdk = 37
-        versionCode = 17
-        versionName = "0.1.16"
+        versionCode = 18
+        versionName = "0.1.17"
     }
 
     signingConfigs {

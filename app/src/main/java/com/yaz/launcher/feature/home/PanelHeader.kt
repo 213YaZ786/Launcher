@@ -474,6 +474,7 @@ private fun BatteryPill(battery: BatteryState, locale: java.util.Locale, modifie
                     val stroke = 2.dp.toPx()
                     val inset = 3.dp.toPx()
                     val radius = corner.toPx(size, this)
+                    // The battery's case, drawn as the battery icon's outline: it is the icon itself, no rim or edge imitating glass, so it stays.
                     drawRoundRect(
                         outline,
                         topLeft = Offset(stroke / 2, stroke / 2),

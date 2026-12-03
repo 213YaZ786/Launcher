@@ -3,7 +3,8 @@ package com.yaz.launcher.ui.theme
 // Ported from Store (YAZ/Store at HEAD, ui/theme/Theme.kt), itself from Files and Calculator (https://github.com/213YaZ786/Calculator, ui/theme/Theme.kt), package changed.
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -46,7 +47,17 @@ fun AppTheme(
 
     val typography = remember(textScale) { AppTypography.scaled(textScale) }
 
-    MaterialTheme(colorScheme = colors, typography = typography, content = content)
+    // Material 3 Expressive: the theme with its expressive springs, which every animation of the app reads through MaterialTheme.motionScheme.
+    // https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/MaterialTheme.kt#MaterialExpressiveTheme
+    // https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/MotionScheme.kt#expressive
+    // Shapes left null: MaterialExpressiveTheme's own Shapes(), as MaterialTheme's before. The expressive colour scheme it falls back on is never
+    // used, since the app always passes its own.
+    MaterialExpressiveTheme(
+        colorScheme = colors,
+        motionScheme = MotionScheme.expressive(),
+        typography = typography,
+        content = content
+    )
 }
 
 /** Text size steps offered in Settings. Applied on top of Android's own font size. */

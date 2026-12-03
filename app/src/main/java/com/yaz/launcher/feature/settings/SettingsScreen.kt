@@ -85,7 +85,6 @@ import com.yaz.launcher.ui.component.SettingsSection
 import com.yaz.launcher.ui.component.SettingsSectionTitle
 import com.yaz.launcher.ui.component.SettingsSwitchTile
 import com.yaz.launcher.ui.component.SettingsTile
-import com.yaz.launcher.ui.component.SettingsTileDialogs
 import com.yaz.launcher.ui.component.SettingsTileGrid
 import com.yaz.launcher.ui.component.ZoneAlertDialog
 import com.yaz.launcher.ui.component.ZoneSurface
@@ -111,7 +110,7 @@ fun SettingsScreen(onBack: () -> Unit, onGuide: () -> Unit, onHidden: () -> Unit
     val store: SettingsStore = koinInject()
     val settings by store.settings.collectAsState()
     // The guide's tile says how many steps are left, read from the system as the guide reads them.
-    // Ported from SettingsScreen of https://github.com/213YaZ786/Language/blob/main/app/src/main/java/com/yaz/language/feature/settings/SettingsScreen.kt#SettingsScreen
+    // Ported from SettingsScreen of Language (our own app, feature/settings/SettingsScreen.kt#SettingsScreen).
     val setup = rememberSetupTiles()
     SettingsContent(
         settings = settings,
@@ -120,6 +119,7 @@ fun SettingsScreen(onBack: () -> Unit, onGuide: () -> Unit, onHidden: () -> Unit
         onTheme = { mode -> store.update { it.copy(themeMode = mode) } },
         onIconShape = { shape -> store.update { it.copy(iconShape = shape) } },
         onThemedIcons = { on -> store.update { it.copy(themedIcons = on) } },
+        onGlass = { on -> store.update { it.copy(glass = on) } },
         onPanelOpacity = { percent -> store.update { it.copy(panelOpacity = percent.coerceIn(0, 100)) } },
         onEdgeTabs = { percent -> store.update { it.copy(edgeTabs = percent.coerceIn(0, 100)) } },
         onPanel = { swipe, kind -> store.update { it.withPanel(swipe, kind) } },
@@ -134,7 +134,7 @@ fun SettingsScreen(onBack: () -> Unit, onGuide: () -> Unit, onHidden: () -> Unit
 
 /**
  * Stateless, so a test draws it with fixed data. A large title that folds as the page scrolls, every setting a tile with its value, a tap
- * opens or toggles, a long press explains, the sections side by side on a wide window and folded on a phone.
+ * or a long press opens or toggles (the kit's tiles open no pane of text), the sections side by side on a wide window and folded on a phone.
  */
 @Composable
 fun SettingsContent(
@@ -143,6 +143,7 @@ fun SettingsContent(
     onTheme: (ThemeMode) -> Unit = {},
     onIconShape: (IconShape) -> Unit = {},
     onThemedIcons: (Boolean) -> Unit = {},
+    onGlass: (Boolean) -> Unit = {},
     onPanelOpacity: (Int) -> Unit = {},
     onEdgeTabs: (Int) -> Unit = {},
     onPanel: (Swipe, PanelKind) -> Unit = { _, _ -> },
@@ -156,8 +157,6 @@ fun SettingsContent(
 ) {
     val context = LocalContext.current
     var dialog by rememberSaveable { mutableStateOf(OpenDialog.NONE) }
-    // The tile whose long press is open (its id), "" when none.
-    var tileId by rememberSaveable { mutableStateOf("") }
     var sectionId by rememberSaveable { mutableStateOf(APPEARANCE) }
     // On a phone every section starts folded; the one open stays open across a turn of the screen.
     var openId by rememberSaveable { mutableStateOf("") }
@@ -172,6 +171,7 @@ fun SettingsContent(
     val shape = stringResource(R.string.settings_icon_shape)
     val shapeName = iconShapeLabel(settings.iconShape)
     val themed = stringResource(R.string.settings_themed_icons)
+    val glass = stringResource(R.string.settings_glass)
     val opacity = stringResource(R.string.settings_panel_opacity)
     val opacityValue = stringResource(R.string.settings_panel_opacity_value, settings.panelOpacity)
     val tabs = stringResource(R.string.settings_edge_tabs)
@@ -233,6 +233,13 @@ fun SettingsContent(
                 id = "date", name = date, title = date, icon = AppIcons.Alarm,
                 value = dateLabel(settings.dateMode), summary = stringResource(R.string.settings_date_summary),
                 onClick = { dialog = OpenDialog.DATE }
+            ),
+            // The suite's Glass effects switch, last of Appearance with the same name and icon as in the sister apps: AppSurface passes
+            // settings.glass to rememberGlassLook, and off gives every pane and control the stock Material 3 look.
+            SettingsSwitchTile(
+                id = "glass", name = glass, title = glass, icon = AppIcons.AutoAwesome,
+                summary = stringResource(R.string.settings_glass_summary),
+                checked = settings.glass, onChange = onGlass
             )
         ),
         // One tile per swipe with its panel, as Kvaesitso's gesture rows show their action; the pick goes through Settings.withPanel.
@@ -288,7 +295,7 @@ fun SettingsContent(
     val page: @Composable ColumnScope.(SettingsSection) -> Unit = { which ->
         SettingsSectionTitle(which.title)
         val list = tiles[which.id].orEmpty()
-        if (list.isNotEmpty()) SettingsTileGrid(list) { tileId = it.id }
+        if (list.isNotEmpty()) SettingsTileGrid(list)
     }
 
     // The window decides: a list and a page side by side from Medium up, as a phone held upright keeps folded sections. The panes take the
@@ -327,7 +334,7 @@ fun SettingsContent(
                             onOpen = { openId = it?.id.orEmpty() }
                         ) { which ->
                             val list = tiles[which.id].orEmpty()
-                            if (list.isNotEmpty()) SettingsTileGrid(list) { tileId = it.id }
+                            if (list.isNotEmpty()) SettingsTileGrid(list)
                         }
                         Spacer(Modifier.height(24.dp))
                         Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
@@ -335,10 +342,6 @@ fun SettingsContent(
                 }
             }
         }
-    }
-
-    tiles.values.flatten().firstOrNull { it.id == tileId }?.let { tile ->
-        SettingsTileDialogs(tile, onDismiss = { tileId = "" })
     }
 
     val close = { dialog = OpenDialog.NONE }

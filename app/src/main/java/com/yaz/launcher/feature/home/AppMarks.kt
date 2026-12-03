@@ -62,9 +62,6 @@ data class AppMarks(val dots: Set<DotKey> = emptySet(), val updates: Set<String>
 
 val LocalAppMarks = compositionLocalOf { AppMarks() }
 
-// AccelerateDecelerateInterpolator.getInterpolation, ObjectAnimator's default interpolator
-// (https://github.com/aosp-mirror/platform_frameworks_base/blob/android-16.0.0_r1/core/java/android/view/animation/AccelerateDecelerateInterpolator.java#getInterpolation).
-private val AccelerateDecelerateInterpolator = Easing { input -> (cos((input + 1) * Math.PI) / 2.0f).toFloat() + 0.5f }
 
 /**
  * BubbleTextView.applyDotState and animateDotScale: the dot's scale (mDotParams.scale, the DOT_SCALE_PROPERTY) is 1 with a dot and 0 without.
@@ -79,9 +76,12 @@ private val AccelerateDecelerateInterpolator = Easing { input -> (cos((input + 1
 fun applyDotState(isDotted: Boolean): Animatable<Float, AnimationVector1D> {
     val newDotScale = if (isDotted) 1f else 0f
     val mDotParams = remember { Animatable(newDotScale) }
+    // A scale is spatial motion: the theme's fast spatial spring (Material 3 Expressive's motion scheme) in place of ObjectAnimator's 300 ms
+    // AccelerateDecelerate curve, so the dot moves as every other piece of the app.
+    val dotScaleSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
     LaunchedEffect(isDotted) {
         // wasDotted ^ isDotted: the scale is not yet where the dot now puts it (a run cut short by the effect's restart counts as well).
-        if (mDotParams.value != newDotScale) mDotParams.animateTo(newDotScale, tween(300, easing = AccelerateDecelerateInterpolator))
+        if (mDotParams.value != newDotScale) mDotParams.animateTo(newDotScale, dotScaleSpec)
     }
     return mDotParams
 }
@@ -165,7 +165,8 @@ fun UpdateMark(size: Dp, modifier: Modifier = Modifier) {
                 val key = diameter / 16f
                 drawIntoCanvas { canvas ->
                     paint.color = disc.toArgb()
-                    // Builder.drawShadow: the key shadow (below the disc), then the ambient one (all round), then the disc.
+                    // Builder.drawShadow: the key shadow (below the disc), then the ambient one (all round), then the disc. Kept: it is the
+                    // icon badge's own shadow in Launcher3, which keeps the red disc apart from an icon of the same colour, not a pane of glass.
                     paint.setShadowLayer(blur, 0f, key, NativeColor.argb(7, 0, 0, 0))
                     canvas.nativeCanvas.drawCircle(center.x, center.y, diameter / 2f, paint)
                     paint.setShadowLayer(blur, 0f, 0f, NativeColor.argb(88, 0, 0, 0))

@@ -98,23 +98,18 @@ import kotlinx.coroutines.launch
 
 private const val COLUMNS = 3
 
-// The private space's lock and unlock animation. PrivateProfileManager's constants: the collapse and the expansion take EXPAND_COLLAPSE_DURATION, the
-// private apps fade over APP_OPACITY_DURATION, starting APP_OPACITY_DELAY after the unlock tap (NO_DELAY when they fade out)
-// (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/allapps/PrivateProfileManager.java#EXPAND_COLLAPSE_DURATION).
-private const val EXPAND_COLLAPSE_DURATION = 400
-private const val APP_OPACITY_DURATION = 400
-private const val APP_OPACITY_DELAY = 400
-private const val NO_DELAY = 0
-
-// animateAlphaOfIcons: the alpha of the private items goes 0 to 1 when expanding and 1 to 0 when collapsing, Interpolators.LINEAR, after which the
-// collapse (animateCollapseAnimation) takes the items out of the list and the cells after them slide into the place, EXPAND_COLLAPSE_DURATION long.
+// animateAlphaOfIcons: the alpha of the private items goes 0 to 1 when expanding and 1 to 0 when collapsing, after which the collapse
+// (animateCollapseAnimation) takes the items out of the list and the cells after them slide into the place.
 // Compose's LazyGrid item animations are that: fadeInSpec, fadeOutSpec and placementSpec of Modifier.animateItem
 // (https://developer.android.com/develop/ui/compose/lists#item-animations).
 // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/allapps/PrivateProfileManager.java#animateAlphaOfIcons).
+// The timing is the theme's (Material 3 Expressive's motion scheme): the fades on its effects springs, the slide of the cells on its spatial one,
+// in place of PrivateProfileManager's 400 ms linear tweens. not ported: APP_OPACITY_DELAY (a spring has no delay; the fade starts with the expansion).
+@Composable
 private fun LazyGridItemScope.animateAlphaOfIcons(): Modifier = Modifier.animateItem(
-    fadeInSpec = tween(durationMillis = APP_OPACITY_DURATION, delayMillis = APP_OPACITY_DELAY, easing = LinearEasing),
-    fadeOutSpec = tween(durationMillis = APP_OPACITY_DURATION, delayMillis = NO_DELAY, easing = LinearEasing),
-    placementSpec = tween(durationMillis = EXPAND_COLLAPSE_DURATION)
+    fadeInSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+    fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+    placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
 )
 
 /**

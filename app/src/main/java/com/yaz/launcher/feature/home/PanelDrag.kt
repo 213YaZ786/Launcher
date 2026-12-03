@@ -146,6 +146,8 @@ internal fun <T> AnchoredDraggableState<T>.settleSpec(target: T, velocityPxPerSe
     val segment = if (lowAt == highAt) left else abs(highAt - lowAt)
     val progressNeeded = if (segment == 0f || left.isNaN()) 0f else left / segment
     val duration = if (progressNeeded <= 0f) 0L else calculateDuration(velocity, progressNeeded)
+    // Kept off the theme's motion scheme on purpose: this settle continues a drag that followed the finger, so its length and curve come from
+    // the release's speed (Trebuchet's physics), as a spring of fixed stiffness could not.
     return tween(duration.toInt(), easing = scrollInterpolatorForVelocity(velocity))
 }
 

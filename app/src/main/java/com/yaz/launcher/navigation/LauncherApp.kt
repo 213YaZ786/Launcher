@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -98,13 +99,16 @@ fun LauncherApp(
 
     // SMS's transitions, "the same motion as the other apps" (YAZ/SMS at HEAD, navigation/SmsApp.kt, the NavHost's four lambdas and NAV_MS = 260):
     // opening scales up from 0.94 and fades in, going back scales down and fades out. None while [instant].
+    // The timing is the theme's (Material 3 Expressive's motion scheme) in place of the fixed 260 ms tween: the scale on its default spatial spring,
+    // the fades on its default effects spring. Read here, since the NavHost's transition lambdas are not composable.
+    val motion = MaterialTheme.motionScheme
     NavHost(
         nav,
         startDestination = Routes.HOME,
-        enterTransition = { if (instant) EnterTransition.None else scaleIn(initialScale = 0.94f, animationSpec = tween(NAV_MS)) + fadeIn(animationSpec = tween(NAV_MS)) },
-        exitTransition = { if (instant) ExitTransition.None else fadeOut(animationSpec = tween(NAV_MS)) },
-        popEnterTransition = { if (instant) EnterTransition.None else fadeIn(animationSpec = tween(NAV_MS)) },
-        popExitTransition = { if (instant) ExitTransition.None else scaleOut(targetScale = 0.94f, animationSpec = tween(NAV_MS)) + fadeOut(animationSpec = tween(NAV_MS)) }
+        enterTransition = { if (instant) EnterTransition.None else scaleIn(initialScale = 0.94f, animationSpec = motion.defaultSpatialSpec()) + fadeIn(animationSpec = motion.defaultEffectsSpec()) },
+        exitTransition = { if (instant) ExitTransition.None else fadeOut(animationSpec = motion.defaultEffectsSpec()) },
+        popEnterTransition = { if (instant) EnterTransition.None else fadeIn(animationSpec = motion.defaultEffectsSpec()) },
+        popExitTransition = { if (instant) ExitTransition.None else scaleOut(targetScale = 0.94f, animationSpec = motion.defaultSpatialSpec()) + fadeOut(animationSpec = motion.defaultEffectsSpec()) }
     ) {
         composable(Routes.HOME) {
             HomeScreen(

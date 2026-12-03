@@ -798,11 +798,13 @@ fun HomeContent(
             }
 
             // The tabs on the side edges that have a panel, hidden while a panel is open; the tab opens its panel. The bottom has none: the swipe up.
+            // Their pop in and out on the theme's motion scheme (Material 3 Expressive): the scale on its spatial springs, the fade on its effects ones.
+            val tabMotion = MaterialTheme.motionScheme
             if (hasLeft) {
                 AnimatedVisibility(
                     visible = !anyOpen,
-                    enter = fadeIn() + scaleIn(spring(dampingRatio = 0.6f, stiffness = 420f), initialScale = 0.6f),
-                    exit = fadeOut() + scaleOut(targetScale = 0.8f),
+                    enter = fadeIn(tabMotion.defaultEffectsSpec()) + scaleIn(tabMotion.defaultSpatialSpec(), initialScale = 0.6f),
+                    exit = fadeOut(tabMotion.fastEffectsSpec()) + scaleOut(tabMotion.fastSpatialSpec(), targetScale = 0.8f),
                     modifier = Modifier.align(Alignment.CenterStart)
                 ) {
                     EdgeEntry(panelName(layout.left), left = true, direction = direction, visibility = edgeTabs, windowShown = !anyOpen, onSwipeDown = shadeSwipe) {
@@ -813,8 +815,8 @@ fun HomeContent(
             if (hasRight) {
                 AnimatedVisibility(
                     visible = !anyOpen,
-                    enter = fadeIn() + scaleIn(spring(dampingRatio = 0.6f, stiffness = 420f), initialScale = 0.6f),
-                    exit = fadeOut() + scaleOut(targetScale = 0.8f),
+                    enter = fadeIn(tabMotion.defaultEffectsSpec()) + scaleIn(tabMotion.defaultSpatialSpec(), initialScale = 0.6f),
+                    exit = fadeOut(tabMotion.fastEffectsSpec()) + scaleOut(tabMotion.fastSpatialSpec(), targetScale = 0.8f),
                     modifier = Modifier.align(Alignment.CenterEnd)
                 ) {
                     EdgeEntry(panelName(layout.right), left = false, direction = direction, visibility = edgeTabs, windowShown = !anyOpen, onSwipeDown = shadeSwipe) {
