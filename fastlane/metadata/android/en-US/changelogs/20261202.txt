@@ -1,0 +1,3 @@
+Fixes
+A long press keeps the app in its place: its menu opens beside it, already complete.
+The wallpaper's menu opens where you touch.
