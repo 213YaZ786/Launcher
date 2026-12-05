@@ -21,8 +21,8 @@ android {
         applicationId = "com.yaz.launcher"
         minSdk = 31
         targetSdk = 37
-        versionCode = 18
-        versionName = "0.1.17"
+        versionCode = 20261200
+        versionName = "2026.12.0"
     }
 
     signingConfigs {

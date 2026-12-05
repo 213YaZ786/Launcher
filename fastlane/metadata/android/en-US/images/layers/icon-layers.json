@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "ground": {"day": "system_accent1_500", "night": "system_accent1_500"},
+  "layers": [
+    {"png": "launcher_body.png", "sha256": "bb8f2b86e17f7e52050072def1f10fb85769737ed8301fd6eac8a96f5c2a55d0", "day": "system_accent1_500", "night": "system_accent1_500"},
+    {"png": "launcher_shine.png", "sha256": "7874d9e1463788e0b40eabdcd912286012242795d5675c6dbf8d0329b91ea322"},
+    {"png": "launcher_dots.png", "sha256": "ab8d623c01e5e9e17806a9d966025331e8aefc8264dbb5e77b6b4b4173471aa2"}
+  ]
+}

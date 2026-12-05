@@ -1,0 +1,12 @@
+New
+Material 3 Expressive look, no glass edges.
+A new guide: the tiles, then Start opens the home screen.
+Pure black, text size and Update by itself in Settings.
+Updates through Store, never while you use Launcher.
+
+Fixes
+No text too small to read, app names included.
+A long name shrinks before it breaks.
+Settings, Hidden apps and Activities without a back arrow.
+Apps start from the home screen only while it shows.
+No cloud backup of your layout and hidden apps.
