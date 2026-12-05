@@ -3,9 +3,6 @@ package com.yaz.launcher.ui.component
 import com.yaz.launcher.ui.glass.LocalGlassBackdrop
 import android.view.Gravity
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -25,6 +22,7 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -186,15 +184,19 @@ fun PillMenu(state: PillMenuState, items: List<PillItem>, @Suppress("UNUSED_PARA
         val density = LocalDensity.current
         val lift = remember { Animatable(0f) }
         val pane = remember { Animatable(0f) }
-        // The picture's way from the item's own place (0) to its centred one (1), on Material 3 Expressive's default
-        // spatial spring, the defaultSpatialSpec of MotionScheme.expressive().
-        // https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/MotionScheme.kt#expressive
+        // The picture's way from the item's own place (0) to its centred one (1).
         val travel = remember { Animatable(0f) }
+        // Every movement reads the theme's motion scheme (MotionScheme.expressive() in every app's theme): the lift, a small part, on its
+        // fastSpatialSpec, the travel and the groups growing on its defaultSpatialSpec.
+        // https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/MotionScheme.kt#expressive
+        // not ported: MotionScheme's standard() and slow specs (the theme is expressive; nothing here is slow); the effects specs (the groups'
+        // alpha rides on their growth, one value)
+        val motionScheme = MaterialTheme.motionScheme
         LaunchedEffect(Unit) {
-            launch { lift.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 420f)) }
+            launch { lift.animateTo(1f, motionScheme.fastSpatialSpec()) }
             // Beside its item the picture stays at its own place: no travel.
-            if (!beside) launch { travel.animateTo(1f, spring(SpringDefaultSpatialDamping, SpringDefaultSpatialStiffness)) }
-            pane.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 520f))
+            if (!beside) launch { travel.animateTo(1f, motionScheme.defaultSpatialSpec()) }
+            pane.animateTo(1f, motionScheme.defaultSpatialSpec())
         }
         var origin by remember { mutableStateOf<Offset?>(null) }
         // Beside its item: the point the groups grow from (setPivotForOpenCloseAnimation's), known once they are placed; the drag layer's
@@ -340,27 +342,31 @@ fun PillMenu(state: PillMenuState, items: List<PillItem>, @Suppress("UNUSED_PARA
     }
 }
 
-/** An item's motion: plays it, then runs the action once. */
+/**
+ * An item's motion: plays it, then runs the action once. Each step moves a small part (the row's icon), so each is on the theme's
+ * fastSpatialSpec, read by the row from MaterialTheme.motionScheme.
+ * https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/MotionScheme.kt#expressive
+ */
 @Stable
 private class PillPlay(private val scope: kotlinx.coroutines.CoroutineScope) {
     val drop = Animatable(0f)
     val turn = Animatable(0f)
     private var busy = false
 
-    fun run(motion: PillMotion, onDone: () -> Unit) {
+    fun run(motion: PillMotion, motionScheme: MotionScheme, onDone: () -> Unit) {
         if (busy) return
         busy = true
         scope.launch {
             when (motion) {
-                PillMotion.DROP -> drop.animateTo(1f, tween(180))
+                PillMotion.DROP -> drop.animateTo(1f, motionScheme.fastSpatialSpec())
                 PillMotion.WIGGLE -> {
-                    turn.animateTo(-20f, tween(70))
-                    turn.animateTo(20f, tween(110))
-                    turn.animateTo(0f, tween(70))
+                    turn.animateTo(-20f, motionScheme.fastSpatialSpec())
+                    turn.animateTo(20f, motionScheme.fastSpatialSpec())
+                    turn.animateTo(0f, motionScheme.fastSpatialSpec())
                 }
                 PillMotion.BOUNCE -> {
-                    drop.animateTo(0.6f, tween(110))
-                    drop.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = Spring.StiffnessMedium))
+                    drop.animateTo(0.6f, motionScheme.fastSpatialSpec())
+                    drop.animateTo(0f, motionScheme.fastSpatialSpec())
                 }
             }
             onDone()
@@ -382,6 +388,7 @@ private fun PillRow(item: PillItem, onDone: () -> Unit) {
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val play = remember { PillPlay(scope) }
+    val motionScheme = MaterialTheme.motionScheme
     val ink = if (item.danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     DropdownMenuItemContent(
         selected = false,
@@ -389,7 +396,7 @@ private fun PillRow(item: PillItem, onDone: () -> Unit) {
             role = Role.Button,
             onClick = {
                 haptics.tick()
-                play.run(item.motion, onDone)
+                play.run(item.motion, motionScheme, onDone)
             }
         )
     ) {
@@ -416,12 +423,6 @@ private fun PillRow(item: PillItem, onDone: () -> Unit) {
 private val PANE_WIDTH = 260.dp
 // Room inside the groups' scroll for their shadows, above the first and under the last.
 private val PANE_SHADOW_ROOM = 6.dp
-
-// Material 3 Expressive's default spatial spring, the tokens MotionScheme.expressive() builds its defaultSpatialSpec from
-// (ExpressiveMotionTokens is internal to material3).
-// https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens/ExpressiveMotionTokens.kt#SpringDefaultSpatialDamping
-private const val SpringDefaultSpatialDamping = 0.8f
-private const val SpringDefaultSpatialStiffness = 380.0f
 
 // ---- Beside its item: Trebuchet's ArrowPopup (LineageOS, Apache-2.0), the long press menu of a home screen.
 

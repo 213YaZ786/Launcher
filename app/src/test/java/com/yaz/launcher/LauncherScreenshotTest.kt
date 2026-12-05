@@ -9,7 +9,10 @@ package com.yaz.launcher
 // root, SettingsWindow), the guide read from the system, and
 // Home opening from the guide's Start (frames of the reveal). Settings' dialogs and every long press menu over their real screen, the whole
 // screen taken with its windows.
-// The home is the wallpaper: a plain gradient stands for it here.
+// Every picture is drawn in its window's own frame (showApp): MainActivity's, or SettingsActivity's for its pages, the theme, text size, pure
+// black and glass read from the app's SettingsStore, a dark or plain variant written there first. The home is the wallpaper: behind MainActivity's
+// frame a fixed gradient stands for the window's wallpaper, the same in every picture. The moves (the panels opening, the long press menu, a
+// Settings section folding) are frames on a held clock.
 import android.app.AlarmManager
 import android.app.AppOpsManager
 import android.app.NotificationManager
@@ -31,9 +34,11 @@ import android.graphics.Paint
 import android.graphics.Rect as AndroidRect
 import android.os.Bundle
 import android.os.Process
+import android.view.ViewConfiguration
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.LocalContentColor
@@ -41,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -56,10 +63,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -104,6 +113,7 @@ import com.yaz.launcher.ui.component.startRevealHole
 import com.yaz.launcher.ui.glass.LocalGlass
 import com.yaz.launcher.ui.glass.rememberGlassLook
 import com.yaz.launcher.ui.theme.AppTheme
+import com.yaz.launcher.ui.theme.TEXT_SCALES
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Before
@@ -117,8 +127,10 @@ import org.koin.core.context.stopKoin
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowTelephony
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -139,11 +151,14 @@ class LauncherScreenshotTest {
         }
     }
 
-    // NotificationDots is the process's own: the header's counts are emptied after each test, as the listener's full refresh empties them.
+    // NotificationDots is the process's own: the header's counts are emptied after each test, as the listener's full refresh empties them. The
+    // wallpaper's hints given to MainActivity's frame are closed, as its onDestroy closes them.
     @After
     fun stopKoinAgain() {
         stopKoin()
         NotificationDots.onNotificationFullRefresh(emptyList())
+        wallpaperColorHints?.close()
+        wallpaperColorHints = null
     }
 
     // Now in Android's DefaultTestDevices, phone and tablet, by Robolectric's qualifiers.
@@ -173,7 +188,7 @@ class LauncherScreenshotTest {
      * locale and layout direction, which the edge tabs' windows and Compose's LocalLayoutDirection both follow). [interact] taps what the picture
      * shows opened once the screen has settled. [held] stops the test clock for a page whose mark never rests (an infinite animation keeps
      * waitForIdle busy for ever): the clock moves by hand, half a second, so the page is drawn once settled. [window] takes the whole screen,
-     * a dialog's or a menu's window over the page included (see captureForDevice).
+     * a dialog's or a menu's window over the page included (see captureForDevice). [host] is the window the page lives in (see showApp).
      * Ported from captureMultiDevice of
      * https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
      * not ported: captureMultiTheme and generateDescription (the dynamic colour and Android theme pairs: Launcher draws its own scheme only),
@@ -185,28 +200,29 @@ class LauncherScreenshotTest {
         rtl: Boolean = false,
         held: Boolean = false,
         window: Boolean = false,
+        host: Host = Host.MAIN,
         interact: () -> Unit = {},
         body: @Composable () -> Unit
     ) {
         if (rtl) {
             val (deviceName, qualifiers) = devices.first()
-            captureForDevice("ar-ldrtl-$qualifiers", "src/test/screenshots/${screenshotName}_${deviceName}_light.png", false, false, held, window, interact, body)
+            captureForDevice("ar-ldrtl-$qualifiers", "src/test/screenshots/${screenshotName}_${deviceName}_light.png", false, false, held, window, host, interact, body)
             return
         }
         devices.forEach { (deviceName, qualifiers) ->
             listOf(false, true).forEach { darkMode ->
-                captureForDevice(qualifiers, "src/test/screenshots/${screenshotName}_${deviceName}_${if (darkMode) "dark" else "light"}.png", darkMode, false, held, window, interact, body)
+                captureForDevice(qualifiers, "src/test/screenshots/${screenshotName}_${deviceName}_${if (darkMode) "dark" else "light"}.png", darkMode, false, held, window, host, interact, body)
             }
         }
         val (deviceName, qualifiers) = devices.first()
         listOf(false, true).forEach { darkMode ->
-            captureForDevice(qualifiers, "src/test/screenshots/${screenshotName}_plain_${deviceName}_${if (darkMode) "dark" else "light"}.png", darkMode, true, held, window, interact, body)
+            captureForDevice(qualifiers, "src/test/screenshots/${screenshotName}_plain_${deviceName}_${if (darkMode) "dark" else "light"}.png", darkMode, true, held, window, host, interact, body)
         }
         val savedFontScale = RuntimeEnvironment.getFontScale()
         try {
             edges.forEach { (edge, edgeQualifiers, fontScale) ->
                 RuntimeEnvironment.setFontScale(fontScale)
-                captureForDevice(edgeQualifiers, "src/test/screenshots/${screenshotName}_edge_${edge}.png", false, false, held, window, interact, body)
+                captureForDevice(edgeQualifiers, "src/test/screenshots/${screenshotName}_edge_${edge}.png", false, false, held, window, host, interact, body)
             }
         } finally {
             if (RuntimeEnvironment.getFontScale() != savedFontScale) RuntimeEnvironment.setFontScale(savedFontScale)
@@ -214,11 +230,12 @@ class LauncherScreenshotTest {
     }
 
     /**
-     * One picture: the qualifiers set first, then the content set on the activity again in the frame AppSurface gives every window (AppTheme,
-     * the quiet glass look or none when [plain], the theme's content colour).
+     * One picture: the qualifiers set first, the variant written to the app's settings (night for [darkMode], Glass effects off for [plain]),
+     * then the content set on the activity again in its window's own frame (showApp).
      * Ported from captureForDevice of
      * https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureForDevice
-     * not ported: DeviceConfigurationOverride.DarkMode (AppTheme takes the dark flag itself) and the accessibility checks (see above).
+     * not ported: DeviceConfigurationOverride.DarkMode (the app's own theme setting, as Frontr's setTheme writes it) and the accessibility
+     * checks (see above).
      * [window]: a dialog or a long press menu is a window of its own, which the root of the page does not hold; the picture is then the
      * screen's, every window drawn, as Roborazzi's composeDialog sample takes it with captureScreenRoboImage
      * (https://github.com/takahirom/roborazzi/blob/main/sample-android/src/test/java/com/github/takahirom/roborazzi/sample/WindowCaptureTest.kt#composeDialog).
@@ -231,24 +248,15 @@ class LauncherScreenshotTest {
         plain: Boolean,
         held: Boolean,
         window: Boolean,
+        host: Host,
         interact: () -> Unit,
         body: @Composable () -> Unit
     ) {
         RuntimeEnvironment.setQualifiers(qualifiers)
         val picture = pictures++
+        setTheme(darkMode, plain)
         compose.mainClock.autoAdvance = !held
-        compose.activity.setContent {
-            CompositionLocalProvider(LocalInspectionMode provides true) {
-                AppTheme(darkTheme = darkMode, dynamicColor = false) {
-                    val look = rememberGlassLook(MaterialTheme.colorScheme, !plain, quiet = true)
-                    CompositionLocalProvider(LocalGlass provides look, LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-                        key(picture) {
-                            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { body() }
-                        }
-                    }
-                }
-            }
-        }
+        showApp(host, picture, body)
         settle(held)
         interact()
         settle(held)
@@ -261,6 +269,81 @@ class LauncherScreenshotTest {
 
     private fun settle(held: Boolean) {
         if (held) compose.mainClock.advanceTimeBy(500L) else compose.waitForIdle()
+    }
+
+    // The window a page lives in: MainActivity's, transparent over the wallpaper (Home, its panels and menus, the guide at the first start), or
+    // SettingsActivity's, opaque (Settings, Hidden apps, Activities, the guide reopened), whose SettingsWindow paints its ground.
+    private enum class Host { MAIN, SETTINGS }
+
+    // MainActivity's wallpaper hints, made once per test as its onCreate makes them, closed after it (stopKoinAgain) as its onDestroy closes them.
+    private var wallpaperColorHints: WallpaperColorHints? = null
+
+    /**
+     * The window's own frame, as MainActivity.onCreate sets its content: LocalWallpaperColorHints and LocalSystemUiController provided as it
+     * provides them, then AppSurface's frame: the theme, pure black, text size and glass read from the SettingsStore, the quiet glass look, the
+     * theme's content colour, no ground (the home is the wallpaper). dynamicColor off so the pictures do not depend on the machine's palette;
+     * inspection mode on as captureForDevice sets it. [Host.MAIN] lies over the window's wallpaper, a fixed gradient here (Theme.Launcher's
+     * windowShowWallpaper); [Host.SETTINGS] is SettingsActivity's setContent, AppSurface alone, its pages in SettingsWindow. [picture] keys
+     * the page, so each picture starts from its own state.
+     * Ported from showApp of
+     * https://raw.githubusercontent.com/213YaZ786/Frontr/main/app/src/test/java/com/frontr/app/screenshot/ListingScreenshotTest.kt#showApp
+     * Differences: AppTheme in place of FrontrTheme, the stored text size read as AppSurface reads it (a step outside TEXT_SCALES reads as 1),
+     * LocalContentColor as AppSurface provides it, and no glassGround (Launcher's AppSurface paints none; SettingsWindow paints Settings').
+     * not ported: DisplayPrefs (Frontr's compact posts and square avatars: Launcher draws no posts), FrontrApp (each picture gives its own
+     * screen; LauncherApp would load the phone's apps), the clock held from the start and settle(1_000) (a still picture waits for idle or
+     * holds the clock itself, see captureForDevice; the moves hold it in recordVideo), and MainActivity's and AppSurface's enableEdgeToEdge
+     * with its bar styles, as Frontr's showApp leaves them (Robolectric draws no system bar)
+     */
+    private fun showApp(host: Host, picture: Int, body: @Composable () -> Unit) {
+        val activity = compose.activity
+        val hintsOfWallpaper = wallpaperColorHints ?: WallpaperColorHints(activity).also { wallpaperColorHints = it }
+        val systemUiController = SystemUiController(activity.window, activity.window.decorView)
+        activity.setContent {
+            CompositionLocalProvider(LocalInspectionMode provides true) {
+                val store: SettingsStore = GlobalContext.get().get()
+                val settings by store.settings.collectAsState()
+                val dark = when (settings.themeMode) {
+                    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                    ThemeMode.LIGHT -> false
+                    ThemeMode.DARK -> true
+                }
+                val surface: @Composable () -> Unit = {
+                    AppTheme(
+                        darkTheme = dark,
+                        dynamicColor = false,
+                        pureBlack = settings.pureBlack,
+                        textScale = settings.textScale.takeIf { it in TEXT_SCALES } ?: 1f
+                    ) {
+                        val look = rememberGlassLook(MaterialTheme.colorScheme, settings.glass, quiet = true)
+                        CompositionLocalProvider(LocalGlass provides look, LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                            Box(Modifier.fillMaxSize()) {
+                                key(picture) { body() }
+                            }
+                        }
+                    }
+                }
+                when (host) {
+                    Host.MAIN -> Wallpaper {
+                        CompositionLocalProvider(
+                            LocalWallpaperColorHints provides hintsOfWallpaper.hints,
+                            LocalSystemUiController provides systemUiController,
+                            content = surface
+                        )
+                    }
+                    Host.SETTINGS -> surface()
+                }
+            }
+        }
+    }
+
+    // The app's own settings, as Settings > Appearance writes them: the theme (night for a dark picture, day otherwise) and Glass effects (off for
+    // `_plain`). Ported from setTheme of
+    // https://raw.githubusercontent.com/213YaZ786/Frontr/main/app/src/test/java/com/frontr/app/screenshot/ListingScreenshotTest.kt#setTheme
+    // not ported: its settle(500) (the content is set after it, reading the store at its first composition)
+    private fun setTheme(darkMode: Boolean, plain: Boolean = false) {
+        GlobalContext.get().get<SettingsStore>().update {
+            it.copy(themeMode = if (darkMode) ThemeMode.DARK else ThemeMode.LIGHT, glass = !plain)
+        }
     }
 
     // A node found by its text, as Compose's testing guide taps one; on a tablet a section's name is on its row and on its page, so the first.
@@ -296,7 +379,7 @@ class LauncherScreenshotTest {
         compose.onAllNodes(if (matcher == null) longClick else matcher and longClick).onFirst().performSemanticsAction(SemanticsActions.OnLongClick)
     }
 
-    // A stand-in for the wallpaper behind the panels.
+    // The window's wallpaper, behind MainActivity's frame only (showApp): a fixed gradient, the same in every picture, never the theme's ground.
     @Composable
     private fun Wallpaper(content: @Composable () -> Unit) {
         Box(
@@ -322,7 +405,7 @@ class LauncherScreenshotTest {
 
     @Test
     fun home() = captureMultiDevice("home") {
-        Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions()) }
+        HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions())
     }
 
     // Right to left (Arabic): the panels and the tabs stay on the edge their swipe comes from, the text and the apps read right to left. Robolectric
@@ -330,68 +413,64 @@ class LauncherScreenshotTest {
     // the window manager reads the configuration (WindowState.isRtl) and puts it on the right.
     @Test
     fun homeRightToLeft() = captureMultiDevice("home_rtl", rtl = true) {
-        Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions()) }
+        HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions())
     }
 
     @Test
     fun appsPanelRightToLeft() = captureMultiDevice("apps_panel_rtl", rtl = true) {
-        Wallpaper { HomeContent(edgeNames, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
+        HomeContent(edgeNames, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT)
     }
 
     @Test
     fun appsPanel() = captureMultiDevice("apps_panel") {
-        Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
+        HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT)
     }
 
     // Forty apps with a one-letter name, an Arabic name and the longest name of the list.
     @Test
     fun appsPanelNames() = captureMultiDevice("apps_panel_names") {
-        Wallpaper { HomeContent(edgeNames, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
+        HomeContent(edgeNames, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT)
     }
 
     // The work profile running and the private space locked, then the work profile paused and the private space unlocked.
     @Test
     fun appsPanelWithProfiles() = captureMultiDevice("apps_panel_profiles") {
-        Wallpaper { HomeContent(Fixtures.withProfiles, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
+        HomeContent(Fixtures.withProfiles, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT)
     }
 
     @Test
     fun appsPanelWithPausedWork() = captureMultiDevice("apps_panel_paused_work") {
-        Wallpaper { HomeContent(Fixtures.withPausedWork, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
+        HomeContent(Fixtures.withPausedWork, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT)
     }
 
     // Few apps: each profile starts a new column at its first row; the private space locked shows its header only, then unlocked with its apps.
     @Test
     fun appsPanelWithLockedPrivate() = captureMultiDevice("apps_panel_locked_private") {
-        Wallpaper { HomeContent(Fixtures.withLockedPrivate, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
+        HomeContent(Fixtures.withLockedPrivate, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT)
     }
 
     @Test
     fun appsPanelWithUnlockedPrivate() = captureMultiDevice("apps_panel_unlocked_private") {
-        Wallpaper { HomeContent(Fixtures.withUnlockedPrivate, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
+        HomeContent(Fixtures.withUnlockedPrivate, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT)
     }
 
     // Apps given to the swipe up (a vertical grid, screen wide) and to the swipe right (the left panel, the right one mirrored).
     @Test
     fun appsPanelFromTheBottom() = captureMultiDevice("apps_panel_bottom") {
-        Wallpaper {
-            HomeContent(Fixtures.withProfiles, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM, layout = PanelLayout(bottom = PanelKind.APPS))
-        }
+        HomeContent(Fixtures.withProfiles, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM, layout = PanelLayout(bottom = PanelKind.APPS))
     }
 
     @Test
     fun appsPanelFromTheLeft() = captureMultiDevice("apps_panel_left") {
-        Wallpaper {
-            HomeContent(
-                Fixtures.withProfiles, ThemeMode.SYSTEM, HomeActions(), initial = Panel.LEFT,
-                layout = PanelLayout(left = PanelKind.APPS, right = PanelKind.NONE)
-            )
-        }
+        HomeContent(
+            Fixtures.withProfiles, ThemeMode.SYSTEM, HomeActions(), initial = Panel.LEFT,
+            layout = PanelLayout(left = PanelKind.APPS, right = PanelKind.NONE)
+        )
     }
 
     @Test
     fun recentsPanel() = captureMultiDevice("recents_panel") {
-        Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
+        HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM)
     }
 
     // The first nine of the edge names as recents: the one letter, the Arabic name and the long single word under their icons. Each variant by
@@ -399,26 +478,26 @@ class LauncherScreenshotTest {
     // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
     @Test
     fun recentsPanelNames() = captureMultiDevice("recents_panel_names") {
-        Wallpaper { HomeContent(edgeNames.copy(recents = edgeNames.apps.take(9)), ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
+        HomeContent(edgeNames.copy(recents = edgeNames.apps.take(9)), ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM)
     }
 
     @Test
     fun recentsWithoutUsageAccess() = captureMultiDevice("recents_no_usage") {
-        Wallpaper { HomeContent(Fixtures.noUsage, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
+        HomeContent(Fixtures.noUsage, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM)
     }
 
     // Usage access granted, no app opened yet: the empty state, by the same captureMultiDevice of
     // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
     @Test
     fun recentsEmpty() = captureMultiDevice("recents_empty") {
-        Wallpaper { HomeContent(Fixtures.noRecents, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
+        HomeContent(Fixtures.noRecents, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM)
     }
 
     // Recents losing an app (point 15): its cells on the Apps panel's item motion, the removed icon fading out, the later ones and the block sliding
     // to their place. A filmstrip as the reveal's below: the test clock stopped, the second of the nine recents taken out of the list as
     // removeFromRecents has the model do, a frame at each instant after, phone size, by day: recents_remove_light.png, and the frame at 96 ms,
     // mid-slide, recents_remove_detail_light.png. The 0 ms frame is the list before (the change waits for the clock's next frame). Drawn in
-    // captureForDevice's frame, through HomeContent.
+    // MainActivity's frame (showApp), through HomeContent.
     // Ported from StartRevealDraftScreenshotTest of
     // https://github.com/213YaZ786/Frontr/blob/main/app/src/test/java/com/frontr/app/screenshot/StartRevealDraftScreenshotTest.kt#StartRevealDraftScreenshotTest
     private val removalTimes = listOf(0, 16, 48, 96, 160, 320, 640)
@@ -429,16 +508,10 @@ class LauncherScreenshotTest {
         RuntimeEnvironment.setQualifiers(devices.first().second)
         var state by mutableStateOf(Fixtures.full)
         compose.mainClock.autoAdvance = false
-        compose.activity.setContent {
-            CompositionLocalProvider(LocalInspectionMode provides true) {
-                AppTheme(darkTheme = false, dynamicColor = false) {
-                    val look = rememberGlassLook(MaterialTheme.colorScheme, true, quiet = true)
-                    CompositionLocalProvider(LocalGlass provides look, LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-                        Box(Modifier.testTag("stage").fillMaxSize().background(MaterialTheme.colorScheme.background).clipToBounds()) {
-                            Wallpaper { HomeContent(state, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
-                        }
-                    }
-                }
+        setTheme(darkMode = false)
+        showApp(Host.MAIN, pictures++) {
+            Box(Modifier.testTag("stage").fillMaxSize().clipToBounds()) {
+                HomeContent(state, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM)
             }
         }
         compose.waitForIdle()
@@ -498,7 +571,7 @@ class LauncherScreenshotTest {
     // The header over the Apps panel on the right, in the date mode given.
     @Composable
     private fun HeaderOverApps(dateMode: DateMode = DateMode.BOTH) {
-        Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT, dateMode = dateMode) }
+        HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT, dateMode = dateMode)
     }
 
     // One picture, the phone by day, of the header in one state ([qualifiers] and [fontScale] for the narrow phone at 200 %).
@@ -506,7 +579,7 @@ class LauncherScreenshotTest {
         val savedFontScale = RuntimeEnvironment.getFontScale()
         try {
             RuntimeEnvironment.setFontScale(fontScale)
-            captureForDevice(qualifiers, "src/test/screenshots/$name.png", false, false, false, false, {}, body)
+            captureForDevice(qualifiers, "src/test/screenshots/$name.png", false, false, false, false, Host.MAIN, {}, body)
         } finally {
             if (RuntimeEnvironment.getFontScale() != savedFontScale) RuntimeEnvironment.setFontScale(savedFontScale)
         }
@@ -559,10 +632,10 @@ class LauncherScreenshotTest {
     }
 
     // ---- Settings, the real screen over the default settings (the store reads an empty files folder), drawn through SettingsActivity's own
-    // root, SettingsWindow and SettingsApp, as its onCreate sets them inside AppSurface (here captureForDevice's frame).
+    // root, SettingsWindow and SettingsApp, as its onCreate sets them inside AppSurface (here showApp's Host.SETTINGS).
 
     private fun settings(screenshotName: String, open: String? = null) =
-        captureMultiDevice(screenshotName, interact = { if (open != null) tap(open) }) {
+        captureMultiDevice(screenshotName, host = Host.SETTINGS, interact = { if (open != null) tap(open) }) {
             SettingsWindow { SettingsApp() }
         }
 
@@ -582,7 +655,7 @@ class LauncherScreenshotTest {
     // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
     @Test
     fun settingsAppearanceRightToLeft() =
-        captureMultiDevice("settings_appearance_rtl", rtl = true, interact = { tap("Appearance") }) {
+        captureMultiDevice("settings_appearance_rtl", rtl = true, host = Host.SETTINGS, interact = { tap("Appearance") }) {
             SettingsWindow { SettingsApp() }
         }
 
@@ -613,7 +686,7 @@ class LauncherScreenshotTest {
     // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
 
     private fun settingsDialog(screenshotName: String, section: String, tile: String) =
-        captureMultiDevice(screenshotName, window = true, interact = { tap(section); act(tile) }) {
+        captureMultiDevice(screenshotName, window = true, host = Host.SETTINGS, interact = { tap(section); act(tile) }) {
             SettingsWindow { SettingsApp() }
         }
 
@@ -648,18 +721,18 @@ class LauncherScreenshotTest {
     // ---- Hidden apps: the screen's content over fixed apps (the route reads the model, which loads the phone's apps), in SettingsActivity's root.
 
     @Test
-    fun hiddenApps() = captureMultiDevice("hidden_apps") {
+    fun hiddenApps() = captureMultiDevice("hidden_apps", host = Host.SETTINGS) {
         SettingsWindow { HiddenAppsContent(Fixtures.withHidden, onLaunch = {}, onUnhide = {}) }
     }
 
     // A one-letter name, an Arabic name and the longest name of the list, hidden.
     @Test
-    fun hiddenAppsNames() = captureMultiDevice("hidden_apps_names") {
+    fun hiddenAppsNames() = captureMultiDevice("hidden_apps_names", host = Host.SETTINGS) {
         SettingsWindow { HiddenAppsContent(edgeNames.copy(hidden = edgeNames.apps.take(5) + edgeNames.apps[22]), onLaunch = {}, onUnhide = {}) }
     }
 
     @Test
-    fun hiddenAppsEmpty() = captureMultiDevice("hidden_apps_empty") {
+    fun hiddenAppsEmpty() = captureMultiDevice("hidden_apps_empty", host = Host.SETTINGS) {
         SettingsWindow { HiddenAppsContent(Fixtures.full, onLaunch = {}, onUnhide = {}) }
     }
 
@@ -715,13 +788,13 @@ class LauncherScreenshotTest {
         )
         // One activity already in the Apps panel, so its row shows the pin.
         GlobalContext.get().get<SettingsStore>().update { it.copy(pinned = listOf(PinnedActivity(pkg, "$pkg.X", 0L, "X"))) }
-        captureMultiDevice("activities", interact = { waitFor("Internal debug") }) { SettingsWindow { SettingsApp(activitiesArgs(pkg)) } }
+        captureMultiDevice("activities", host = Host.SETTINGS, interact = { waitFor("Internal debug") }) { SettingsWindow { SettingsApp(activitiesArgs(pkg)) } }
     }
 
     @Test
     fun activitiesEmpty() {
         install("com.example.empty", "Empty", emptyList())
-        captureMultiDevice("activities_empty", interact = { waitFor("No activities") }) { SettingsWindow { SettingsApp(activitiesArgs("com.example.empty")) } }
+        captureMultiDevice("activities_empty", host = Host.SETTINGS, interact = { waitFor("No activities") }) { SettingsWindow { SettingsApp(activitiesArgs("com.example.empty")) } }
     }
 
     // ---- The long press menus: the real screens, the item long pressed through its own action, the menu's window over the page (PillMenu: the
@@ -731,7 +804,7 @@ class LauncherScreenshotTest {
     // The wallpaper's: Wallpaper and Settings (Trebuchet's OptionsPopupView), from the node's "Home options" long press.
     @Test
     fun wallpaperMenu() = captureMultiDevice("menu_wallpaper", window = true, interact = { longPress(null, "Home options") }) {
-        Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions()) }
+        HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions())
     }
 
     // An app's in the Apps panel: its four shortcuts (the last with a long name), Activities, App info, Hide, then Uninstall in red. HomeActions'
@@ -749,7 +822,7 @@ class LauncherScreenshotTest {
         )
         val actions = HomeActions(shortcuts = { shortcuts }, getButtonType = { AppActions.UNINSTALL })
         captureMultiDevice("menu_app", window = true, interact = { longPress(hasContentDescription("Calculator"), "Shortcut Menu") }) {
-            Wallpaper { HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT) }
+            HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT)
         }
     }
 
@@ -758,7 +831,7 @@ class LauncherScreenshotTest {
     fun recentMenu() = captureMultiDevice("menu_recent", window = true, interact = {
         longPress(hasContentDescription(Fixtures.full.recents.first().label), "Options")
     }) {
-        Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
+        HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM)
     }
 
     // An activity's in Activities: Add to Apps, on the row with the longest name.
@@ -774,12 +847,12 @@ class LauncherScreenshotTest {
             )
         )
         val long = "Advanced network diagnostics and certificate inspector"
-        captureMultiDevice("menu_activity", window = true, interact = { waitFor(long); longPress(hasText(long)) }) { SettingsWindow { SettingsApp(activitiesArgs(pkg)) } }
+        captureMultiDevice("menu_activity", window = true, host = Host.SETTINGS, interact = { waitFor(long); longPress(hasText(long)) }) { SettingsWindow { SettingsApp(activitiesArgs(pkg)) } }
     }
 
     // A hidden app's in Hidden apps: Unhide.
     @Test
-    fun hiddenAppMenu() = captureMultiDevice("menu_hidden_app", window = true, interact = { longPress(hasText(Fixtures.withHidden.hidden.first().label)) }) {
+    fun hiddenAppMenu() = captureMultiDevice("menu_hidden_app", window = true, host = Host.SETTINGS, interact = { longPress(hasText(Fixtures.withHidden.hidden.first().label)) }) {
         SettingsWindow { HiddenAppsContent(Fixtures.withHidden, onLaunch = {}, onUnhide = {}) }
     }
 
@@ -791,13 +864,13 @@ class LauncherScreenshotTest {
     private fun captureBeside(screenshotName: String, interact: (fontScale: Float) -> Unit, body: @Composable () -> Unit) {
         val (deviceName, qualifiers) = devices.first()
         listOf(false, true).forEach { darkMode ->
-            captureForDevice(qualifiers, "src/test/screenshots/${screenshotName}_${deviceName}_${if (darkMode) "dark" else "light"}.png", darkMode, false, false, true, { interact(1f) }, body)
+            captureForDevice(qualifiers, "src/test/screenshots/${screenshotName}_${deviceName}_${if (darkMode) "dark" else "light"}.png", darkMode, false, false, true, Host.MAIN, { interact(1f) }, body)
         }
         val savedFontScale = RuntimeEnvironment.getFontScale()
         try {
             val (edge, edgeQualifiers, fontScale) = edges.first()
             RuntimeEnvironment.setFontScale(fontScale)
-            captureForDevice(edgeQualifiers, "src/test/screenshots/${screenshotName}_edge_${edge}.png", false, false, false, true, { interact(fontScale) }, body)
+            captureForDevice(edgeQualifiers, "src/test/screenshots/${screenshotName}_edge_${edge}.png", false, false, false, true, Host.MAIN, { interact(fontScale) }, body)
         } finally {
             if (RuntimeEnvironment.getFontScale() != savedFontScale) RuntimeEnvironment.setFontScale(savedFontScale)
         }
@@ -816,7 +889,7 @@ class LauncherScreenshotTest {
         captureBeside(screenshotName, interact = { fontScale ->
             longPress(hasContentDescription(if (fontScale > 1f) doubleSize else fullSize), "Shortcut Menu")
         }) {
-            Wallpaper { HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT) }
+            HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT)
         }
     }
 
@@ -848,29 +921,21 @@ class LauncherScreenshotTest {
     // (Launcher.showDefaultOptions(x, y), OptionsPopupView.show).
     @Test
     fun wallpaperMenuAtATouch() = captureBeside("menu_wallpaper_touch", interact = { touchLongPress("Home options", 0.3f, 0.6f) }) {
-        Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions()) }
+        HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions())
     }
 
     // The app's menu filled before it shows (point 13; PopupContainerWithArrow.populateAndShowRows adds every row before show()): nothing opens
     // while the shortcuts or Uninstall's button type are still asked; once both answer it opens with every row, and none is added after. Drawn
-    // in captureForDevice's frame, through HomeContent.
+    // in MainActivity's frame (showApp), through HomeContent.
     @Test
     fun appMenuOpensFilled() {
         val shortcutsAnswer = CompletableDeferred<List<ShortcutInfo>>()
         val buttonTypeAnswer = CompletableDeferred<Int>()
         val actions = HomeActions(shortcuts = { shortcutsAnswer.await() }, getButtonType = { buttonTypeAnswer.await() })
         RuntimeEnvironment.setQualifiers(devices.first().second)
-        compose.activity.setContent {
-            CompositionLocalProvider(LocalInspectionMode provides true) {
-                AppTheme(darkTheme = false, dynamicColor = false) {
-                    val look = rememberGlassLook(MaterialTheme.colorScheme, true, quiet = true)
-                    CompositionLocalProvider(LocalGlass provides look, LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                            Wallpaper { HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT) }
-                        }
-                    }
-                }
-            }
+        setTheme(darkMode = false)
+        showApp(Host.MAIN, pictures++) {
+            HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT)
         }
         val rows = listOf("Scientific", "History", "Activities", "App info", "Hide", "Uninstall")
         fun shown() = rows.filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
@@ -886,6 +951,179 @@ class LauncherScreenshotTest {
         compose.mainClock.advanceTimeBy(1_000L)
         compose.waitForIdle()
         org.junit.Assert.assertEquals(rows, shown())
+    }
+
+    // ---- The moves (point 16's motions on the theme's motion scheme), as a phone shows them under way: frames on a held clock, each the whole
+    // screen with its windows, phone by day, in the window's own frame (showApp).
+
+    // The Compose test clock's frame: recordVideo's frame step (RoboVideoOptions.frameStepMillis, 1000 / fps) at the clock's own 16 ms.
+    private val frameStepMillis = 16L
+
+    /**
+     * Holds the clock while [block] runs, then gives it back as it was: recordVideo of
+     * https://raw.githubusercontent.com/takahirom/roborazzi/main/roborazzi/src/main/java/com/github/takahirom/roborazzi/RoboVideoRecording.kt#recordVideo
+     * Difference: [block] takes its own frames, still pictures compared pixel for pixel (captureScreenRoboImage) at the times it chooses, where
+     * recordVideo captures one each frame step into an animated image, which Roborazzi records but never compares.
+     * not ported: canvases, captureFrame and rootComponentForFrame (the block captures its frames itself), RoboVideoRecorderScope (the block is
+     * a plain function, its delay is [delay] below), recordUntilSettled (each frame is at a set time), the best-effort save of the frames
+     * before a failure and saveAnimatedImage (no animated image is written), the canvases' release (none are kept)
+     */
+    private fun recordVideo(block: () -> Unit) {
+        val mainClock = compose.mainClock
+        val wasAutoAdvance = mainClock.autoAdvance
+        val result = runCatching {
+            compose.waitForIdle()
+            mainClock.autoAdvance = false
+            try {
+                block()
+            } finally {
+                mainClock.autoAdvance = wasAutoAdvance
+                compose.waitForIdle()
+            }
+        }
+        val failure = result.exceptionOrNull()
+        if (failure != null) throw failure
+    }
+
+    /**
+     * RoboVideoRecorderScope.delay without its captureFrame: the Compose clock and the main looper stepped together, a frame at a time
+     * (idleMainLooperFor's ShadowLooper.shadowMainLooper().idleFor, Robolectric being on the class path here).
+     * https://raw.githubusercontent.com/takahirom/roborazzi/main/roborazzi/src/main/java/com/github/takahirom/roborazzi/RoboVideoRecording.kt#delay
+     */
+    private fun delay(durationMillis: Long) {
+        var remainingMillis = durationMillis
+        while (remainingMillis > 0) {
+            val stepMillis = minOf(frameStepMillis, remainingMillis)
+            compose.mainClock.advanceTimeBy(stepMillis)
+            ShadowLooper.shadowMainLooper().idleFor(stepMillis, TimeUnit.MILLISECONDS)
+            compose.waitForIdle()
+            remainingMillis -= stepMillis
+        }
+    }
+
+    // The frames of a move just started, at [times] ms after its start, each the whole screen saved as [screenshotName] with its time.
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun frames(screenshotName: String, times: List<Long>) {
+        val deviceName = devices.first().first
+        var elapsed = 0L
+        times.forEach { t ->
+            delay(t - elapsed)
+            elapsed = t
+            captureScreenRoboImage("src/test/screenshots/${screenshotName}_${t}ms_${deviceName}_light.png", roborazziOptions = roborazziOptions)
+        }
+    }
+
+    // A node whose long press is [label] (an app cell's "Shortcut Menu", a recent's "Options").
+    private fun longPressOf(label: String) = SemanticsMatcher("long press $label") { it.config.getOrNull(SemanticsActions.OnLongClick)?.label == label }
+
+    // The activity's own root, the widest one: each edge tab is a window and a root of its own. Found by its id as Frontr's shown finds a node
+    // (https://raw.githubusercontent.com/213YaZ786/Frontr/main/app/src/test/java/com/frontr/app/screenshot/ListingScreenshotTest.kt#shown).
+    // not ported from shown: onScreen (a root lies whole on the screen; the widest is the activity's)
+    private fun homeRoot(): SemanticsNodeInteraction {
+        val node = compose.onAllNodes(isRoot()).fetchSemanticsNodes().maxBy { it.size.width }
+        return compose.onNode(SemanticsMatcher("node ${node.id}") { it.id == node.id }, useUnmergedTree = true)
+    }
+
+    // The panels opening: each kind held by the finger at a quarter, half and three quarters of its travel, the scrim, the header and the panel's
+    // content on that progress (ShadeInterpolation), as a swipe shows them under way. The finger goes down on the wallpaper, passes the touch slop
+    // the way the panel comes in, comes back past its start (AnchoredDraggableState keeps the offset within its anchors, so it rests at closed)
+    // and from there moves the panel one for one: a first step of [probePx] shows the panel and its first [cell], whose place against the same
+    // cell in the open panel gives the travel; the finger then goes on to the fraction and stays (Compose's touch injection,
+    // https://developer.android.com/develop/ui/compose/testing/interactions, a gesture across performTouchInput calls).
+    private val openings = listOf(25, 50, 75)
+    private val probePx = 8f
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun panelOpening(screenshotName: String, edge: Panel, layout: PanelLayout, state: LauncherState, cell: SemanticsMatcher) {
+        val deviceName = devices.first().first
+        RuntimeEnvironment.setQualifiers(devices.first().second)
+        setTheme(darkMode = false)
+        // The way the finger moves to open it: up for the bottom panel, left for the right one.
+        val way = if (edge == Panel.BOTTOM) Offset(0f, -1f) else Offset(-1f, 0f)
+        fun place(): Float {
+            val at = compose.onAllNodes(cell).onFirst().fetchSemanticsNode().positionInRoot
+            return if (edge == Panel.BOTTOM) at.y else at.x
+        }
+        recordVideo {
+            showApp(Host.MAIN, pictures++) { HomeContent(state, ThemeMode.SYSTEM, HomeActions(), initial = edge, layout = layout) }
+            delay(1_000)
+            val open = place()
+            openings.forEach { percent ->
+                showApp(Host.MAIN, pictures++) { HomeContent(state, ThemeMode.SYSTEM, HomeActions(), layout = layout) }
+                delay(1_000)
+                val slop = ViewConfiguration.get(compose.activity).scaledTouchSlop.toFloat()
+                homeRoot().performTouchInput {
+                    down(if (edge == Panel.BOTTOM) Offset(centerX, height * 0.8f) else Offset(width * 0.85f, centerY))
+                    moveBy(way * (slop * 2))
+                    moveBy(way * (-slop * 4))
+                    moveBy(way * probePx)
+                }
+                delay(frameStepMillis)
+                val travel = place() - open + probePx
+                homeRoot().performTouchInput { moveBy(way * (travel * percent / 100f - probePx)) }
+                delay(500)
+                org.junit.Assert.assertEquals(open + travel * (100 - percent) / 100f, place(), 1f)
+                captureScreenRoboImage("src/test/screenshots/${screenshotName}_${percent}_${deviceName}_light.png", roborazziOptions = roborazziOptions)
+                homeRoot().performTouchInput { cancel() }
+            }
+        }
+    }
+
+    // Apps on the right edge, its swipe left (the default layout).
+    @Test
+    fun appsPanelOpening() = panelOpening("apps_panel_open", Panel.RIGHT, PanelLayout(), Fixtures.full, longPressOf("Shortcut Menu"))
+
+    // Apps on the swipe up, screen wide.
+    @Test
+    fun appsPanelBottomOpening() =
+        panelOpening("apps_panel_bottom_open", Panel.BOTTOM, PanelLayout(bottom = PanelKind.APPS), Fixtures.withProfiles, longPressOf("Shortcut Menu"))
+
+    // Recents on the swipe up (the default layout).
+    @Test
+    fun recentsPanelOpening() = panelOpening("recents_panel_open", Panel.BOTTOM, PanelLayout(), Fixtures.full, longPressOf("Options"))
+
+    // The long press menu opening beside its cell (point 13's placement; point 16's lift and groups on the theme's springs): Camera's, column 1 of
+    // the Apps panel, the rows of appMenu's, at [menuTimes] ms after the long press: the groups show from 48 ms and rest by 176 ms, so a
+    // quarter, half and three quarters of their growth.
+    private val menuTimes = listOf(64L, 96L, 128L)
+
+    @Test
+    fun appMenuOpening() {
+        RuntimeEnvironment.setQualifiers(devices.first().second)
+        setTheme(darkMode = false)
+        val shortcuts = listOf(
+            shortcut("scientific", "Scientific"),
+            shortcut("history", "History"),
+            shortcut("converter", "Converter"),
+            shortcut("currencies", "Convert currencies at today's exchange rates")
+        )
+        val actions = HomeActions(shortcuts = { shortcuts }, getButtonType = { AppActions.UNINSTALL })
+        recordVideo {
+            showApp(Host.MAIN, pictures++) { HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT) }
+            delay(1_000)
+            longPress(hasContentDescription("Camera"), "Shortcut Menu")
+            frames("menu_app_beside_open", menuTimes)
+        }
+    }
+
+    // A Settings section folding while another unfolds (point 16: the height on the theme's defaultSpatialSpec, the fade on its
+    // defaultEffectsSpec): Appearance open, Layout tapped, at [foldTimes] ms after the tap. SettingsActivity's frame. The fold starts at 64 ms and
+    // rests by 256 ms, so a quarter, half and three quarters of it.
+    private val foldTimes = listOf(96L, 144L, 192L)
+
+    @Test
+    fun settingsFolding() {
+        RuntimeEnvironment.setQualifiers(devices.first().second)
+        setTheme(darkMode = false)
+        showApp(Host.SETTINGS, pictures++) { SettingsWindow { SettingsApp() } }
+        compose.waitForIdle()
+        // Its own click action, as the reveal's Start: an injected tap left its press ripple fading in the frames, a pixel apart from run to run.
+        act("Appearance")
+        compose.waitForIdle()
+        recordVideo {
+            act("Layout")
+            frames("settings_fold", foldTimes)
+        }
     }
 
     // ---- The guide: the real screen, its tiles read from the system as the app reads them.
@@ -916,7 +1154,8 @@ class LauncherScreenshotTest {
         captureMultiDevice("guide_all_allowed", held = true) { GuideScreen(onFinish = {}) }
     }
 
-    // The guide's content with fixed tiles: nothing done, the home app chosen, everything done and reopened from Settings (Done).
+    // The guide's content with fixed tiles: nothing done, the home app chosen, everything done and reopened from Settings (Done), the last a page
+    // of SettingsActivity (SettingsApp's guide route, in SettingsWindow).
     @Test
     fun guideStart() = captureMultiDevice("guide_start", held = true) {
         GuideContent(guideTiles(home = false, usage = false, dots = false), reopened = false)
@@ -928,8 +1167,8 @@ class LauncherScreenshotTest {
     }
 
     @Test
-    fun guideDone() = captureMultiDevice("guide_done", held = true) {
-        GuideContent(guideTiles(home = true, usage = true, dots = true), reopened = true)
+    fun guideDone() = captureMultiDevice("guide_done", held = true, host = Host.SETTINGS) {
+        SettingsWindow { GuideContent(guideTiles(home = true, usage = true, dots = true), reopened = true) }
     }
 
     // ---- The reveal: after Start, Home opens from the button outward with SystemUI's sparkle ripple (the kit's StartReveal.kt as it is).
@@ -967,26 +1206,18 @@ class LauncherScreenshotTest {
         }
     }
 
-    // One row: the guide over Home, Start tapped, a frame at each instant on the stopped clock.
+    // One row: the guide over Home, Start tapped, a frame at each instant on the stopped clock. In MainActivity's frame (showApp), night
+    // written to the settings for the dark row.
     private fun row(night: Boolean): List<Bitmap> {
         compose.mainClock.autoAdvance = false
-        compose.activity.setContent {
-            CompositionLocalProvider(LocalInspectionMode provides true) {
-                AppTheme(darkTheme = night, dynamicColor = false) {
-                    val look = rememberGlassLook(MaterialTheme.colorScheme, true, quiet = true)
-                    CompositionLocalProvider(
-                        LocalGlass provides look,
-                        LocalContentColor provides MaterialTheme.colorScheme.onBackground
-                    ) {
-                        Box(
-                            Modifier
-                                .testTag("stage")
-                                .fillMaxSize()
-                                .clipToBounds()
-                        ) { Reveal() }
-                    }
-                }
-            }
+        setTheme(darkMode = night)
+        showApp(Host.MAIN, pictures++) {
+            Box(
+                Modifier
+                    .testTag("stage")
+                    .fillMaxSize()
+                    .clipToBounds()
+            ) { Reveal() }
         }
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1000)
@@ -1039,7 +1270,7 @@ class LauncherScreenshotTest {
             if (revealing) reveal.startRipple {}
         }
         Box(Modifier.fillMaxSize()) {
-            Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions()) }
+            HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions())
             Box(Modifier.fillMaxSize().startRevealHole(reveal)) {
                 GuideContent(guideTiles(home = true, usage = true, dots = false), reopened = false, onStart = { origin ->
                     reveal.origin = origin

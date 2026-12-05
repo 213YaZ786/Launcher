@@ -28,8 +28,6 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -405,8 +403,10 @@ fun HomeContent(
     LaunchedEffect(sideAppsOpen) { if (!sideAppsOpen) appsGrid.scrollToItem(0) }
     LaunchedEffect(bottomAppsOpen) { if (!bottomAppsOpen) bottomGrid.scrollToItem(0) }
 
-    // A panel comes in and goes out on a spring, as the suite's panes pop.
-    val spring = spring<Float>(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)
+    // A panel comes in and goes out (its tab, Back, Home, the scrim, the close before Settings) on the theme's defaultSpatialSpec, the
+    // expressive scheme's default spatial spring the suite's panes pop on.
+    // https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/MotionScheme.kt#expressive
+    val spring = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     // Where a release ends: AbstractStateChangeTouchController.onDragEnd's rule, with the share of the travel that commits depending on whether
     // Apps is one end (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/touch/AbstractStateChangeTouchController.java).
     val sideSuccess = remember(layout, tablet) {
