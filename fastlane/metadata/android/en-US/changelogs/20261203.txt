@@ -1,0 +1,5 @@
+Fixes
+The panels' header is laid out as Android's: the time and Settings, then the date, the alarm, the mode and the battery on one line.
+The date shortens when space runs out, nothing is cut at a large text size.
+The header no longer grows while a panel is open, so the apps never move.
+The battery takes the theme's colours.
