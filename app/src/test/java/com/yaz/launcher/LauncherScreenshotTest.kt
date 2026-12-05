@@ -240,12 +240,14 @@ class LauncherScreenshotTest {
         )
     }
 
-    // The forty apps with the names that try a layout: one letter, an Arabic name and the longest of the list.
+    // The forty apps with the names that try a layout: one letter, an Arabic name, a very long single word (hyphenated, then ellipsized past
+    // the second line) and the longest name of the list.
     private val edgeNames: LauncherState = Fixtures.full.copy(
         apps = Fixtures.full.apps.mapIndexed { i, app ->
             when (i) {
                 1 -> app.copy(label = "X")
                 4 -> app.copy(label = "المصحف الشريف برواية حفص")
+                7 -> app.copy(label = "Donaudampfschifffahrtsgesellschaft")
                 else -> app
             }
         }
@@ -327,9 +329,24 @@ class LauncherScreenshotTest {
         Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
     }
 
+    // The first nine of the edge names as recents: the one letter, the Arabic name and the long single word under their icons. Each variant by
+    // captureMultiDevice, as the pictures above, from
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
+    @Test
+    fun recentsPanelNames() = captureMultiDevice("recents_panel_names") {
+        Wallpaper { HomeContent(edgeNames.copy(recents = edgeNames.apps.take(9)), ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
+    }
+
     @Test
     fun recentsWithoutUsageAccess() = captureMultiDevice("recents_no_usage") {
         Wallpaper { HomeContent(Fixtures.noUsage, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
+    }
+
+    // Usage access granted, no app opened yet: the empty state, by the same captureMultiDevice of
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
+    @Test
+    fun recentsEmpty() = captureMultiDevice("recents_empty") {
+        Wallpaper { HomeContent(Fixtures.noRecents, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
     }
 
     // ---- Settings, the real screen over the default settings (the store reads an empty files folder).

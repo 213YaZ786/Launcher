@@ -95,9 +95,10 @@ fun ActivitiesScreen(packageName: String) {
             val shown = loaded
             when {
                 shown == null -> Unit
+                // The title alone (an empty message draws nothing).
                 shown.activities.isEmpty() -> EmptyZone(
                     title = stringResource(R.string.activities_empty_title),
-                    message = stringResource(R.string.activities_empty_text),
+                    message = "",
                     icon = PanelIcons.Code,
                     modifier = Modifier.fillMaxSize()
                 )

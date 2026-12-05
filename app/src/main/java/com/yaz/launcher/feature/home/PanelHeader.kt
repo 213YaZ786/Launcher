@@ -105,7 +105,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -122,6 +121,7 @@ import com.yaz.launcher.data.glance.rememberPhone
 import com.yaz.launcher.data.notify.NotificationDots
 import com.yaz.launcher.data.settings.DateMode
 import com.yaz.launcher.ui.component.BoldIconButton
+import com.yaz.launcher.ui.component.ReadableMinSize
 import com.yaz.launcher.ui.component.ZoneSurface
 import com.yaz.launcher.ui.component.rememberHaptics
 import com.yaz.launcher.ui.icon.AppIcons
@@ -315,12 +315,16 @@ fun PanelHeader(
                 color = LocalContentColor.current,
                 lineHeightStyle = LineHeightStyle(alignment = LineHeightStyle.Alignment.Center, trim = LineHeightStyle.Trim.Both)
             )
+            // The seconds and the period at 0.4 of the style's size, in sp, rather than 0.4 em of the size TextAutoSize picks (24 sp at its
+            // smallest made them 9.6 sp); raised to ReadableMinSize, 14 sp, when under it (no text under 14 sp, Suite U1, as Frontr's
+            // https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/ui/theme/Type.kt#Typography).
+            val secondsSize = (style.fontSize * 0.4f).let { if (it < ReadableMinSize) ReadableMinSize else it }
             // The tap sits on the digits only, not on the empty width after them.
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 BasicText(
                     buildAnnotatedString {
                         append(clock)
-                        withStyle(SpanStyle(fontSize = 0.4.em)) {
+                        withStyle(SpanStyle(fontSize = secondsSize)) {
                             append(GlanceDate.seconds(now, locale))
                             if (period != null) append(" $period")
                         }

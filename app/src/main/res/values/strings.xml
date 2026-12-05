@@ -43,14 +43,14 @@
     <string name="menu_unhide">Unhide</string>
     <string name="menu_activities">Activities</string>
 
-    <!-- Hidden apps screen -->
+    <!-- Hidden apps screen. The empty states as Frontr's EmptyZone: a title and one short line, no final period
+         (https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/feature/accounts/AccountsScreen.kt#AccountsScreen) -->
     <string name="hidden_title">Hidden apps</string>
     <string name="hidden_empty_title">No hidden apps</string>
-    <string name="hidden_empty_text">Hide an app with a long press in the apps panel.</string>
+    <string name="hidden_empty_text">Long press an app in Apps</string>
 
-    <!-- Activities screen -->
+    <!-- Activities screen: the empty state is its title alone -->
     <string name="activities_empty_title">No activities</string>
-    <string name="activities_empty_text">This app has no activity to list.</string>
     <string name="activities_closed">Closed to other apps</string>
     <string name="menu_add_to_apps">Add to Apps</string>
     <string name="menu_remove_from_apps">Remove from Apps</string>
@@ -60,9 +60,9 @@
     <string name="menu_options">Options</string>
     <string name="menu_force_stop">Force stop</string>
     <string name="recents_empty_title">No recent apps</string>
-    <string name="recents_empty_text">The apps you use appear here.</string>
-    <string name="recents_usage_title">Recents</string>
-    <string name="recents_usage_text">Launcher needs usage access to list the apps you used.</string>
+    <string name="recents_empty_text">The apps you open show here</string>
+    <!-- Without usage access: the title alone and its button -->
+    <string name="recents_usage_title">Recents needs usage access</string>
     <string name="recents_usage_allow">Allow usage access</string>
 
     <string name="menu_remove_shortcut">Remove</string>
@@ -72,16 +72,17 @@
     <string name="settings_swipe_left">Swipe left</string>
     <string name="settings_swipe_right">Swipe right</string>
     <string name="settings_swipe_up">Swipe up</string>
-    <string name="settings_swipe_left_summary">The panel that comes in from the right edge.</string>
-    <string name="settings_swipe_right_summary">The panel that comes in from the left edge.</string>
-    <string name="settings_swipe_up_summary">The panel that comes up from the bottom. A panel opens with one swipe only.</string>
+    <!-- The tiles' summaries: one line, no final period -->
+    <string name="settings_swipe_left_summary">The panel that comes in from the right edge</string>
+    <string name="settings_swipe_right_summary">The panel that comes in from the left edge</string>
+    <string name="settings_swipe_up_summary">The panel that comes up from the bottom</string>
     <string name="settings_swipe_down">Swipe down</string>
-    <string name="settings_swipe_down_summary">What a swipe down on the home screen does.</string>
+    <string name="settings_swipe_down_summary">What a swipe down on the home screen does</string>
     <string name="settings_swipe_down_notifications">Notifications</string>
     <string name="settings_hide_status_bar">Hide status bar</string>
     <string name="settings_hide_status_bar_summary">The time and battery show in the panels</string>
     <string name="settings_date">Date</string>
-    <string name="settings_date_summary">The calendar shown at the top while a panel is open.</string>
+    <string name="settings_date_summary">The calendar shown at the top while a panel is open</string>
     <string name="settings_date_hijri">Hijri</string>
     <string name="settings_date_gregorian">Gregorian</string>
     <string name="settings_date_both">Both</string>
@@ -119,22 +120,22 @@
         <item quantity="one">%d app</item>
         <item quantity="other">%d apps</item>
     </plurals>
-    <string name="settings_hidden_summary">The apps hidden from the panels, to bring back.</string>
+    <string name="settings_hidden_summary">The apps hidden from the panels, to bring back</string>
     <string name="settings_panel_opacity">Background dim</string>
     <string name="settings_panel_opacity_value">%1$d %%</string>
-    <string name="settings_panel_opacity_summary">How strongly the blurred screen is darkened behind the panels. Without blur the screen is fully covered, as Android does.</string>
+    <string name="settings_panel_opacity_summary">How much the screen behind the panels is darkened</string>
     <string name="settings_edge_tabs">Edge tabs</string>
-    <string name="settings_edge_tabs_summary">How much the two tabs on the edges of the home screen blur the wallpaper behind them. At 0 nothing is drawn and they still open their panel.</string>
-    <string name="settings_icon_shape_summary">The shape of every app icon.</string>
-    <string name="settings_themed_icons_summary">Icons that have a monochrome layer take the colours of the theme.</string>
-    <string name="settings_theme_summary">Light, dark, or the system\'s choice.</string>
+    <string name="settings_edge_tabs_summary">How much the tabs on the home screen\'s edges blur the wallpaper</string>
+    <string name="settings_icon_shape_summary">The shape of every app icon</string>
+    <string name="settings_themed_icons_summary">Icons with a monochrome layer take the theme\'s colours</string>
+    <string name="settings_theme_summary">Light, dark, or the system\'s choice</string>
     <string name="settings">Settings</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_about">About</string>
     <string name="settings_version">Launcher %1$s</string>
     <string name="settings_version_summary">Your home screen, the apps by use, no search</string>
     <string name="settings_pure_black">Pure black</string>
-    <string name="settings_pure_black_summary">Deeper blacks in dark mode. Easier on the battery with OLED screens.</string>
+    <string name="settings_pure_black_summary">Deeper blacks in dark mode</string>
     <string name="settings_text_size">Text size</string>
     <string name="settings_text_size_summary">%1$s, on top of Android\'s font size</string>
     <string name="settings_text_default">Default</string>
@@ -143,7 +144,7 @@
     <string name="settings_self">Update by itself</string>
     <string name="settings_self_absent">Store is not installed</string>
     <string name="settings_self_store">Store updates this app</string>
-    <string name="settings_self_summary">Turn off to let Store update Launcher.</string>
+    <string name="settings_self_summary">Turn off to let Store update Launcher</string>
     <string name="settings_source">Source code</string>
     <string name="settings_source_value">github.com/213YaZ786/Launcher</string>
     <string name="settings_updates">Updates</string>
@@ -156,7 +157,7 @@
     <string name="settings_icon_shape">Icon shape</string>
     <string name="settings_themed_icons">Themed icons</string>
     <string name="settings_glass">Glass effects</string>
-    <string name="settings_glass_summary">Buttons and panes in liquid glass.</string>
+    <string name="settings_glass_summary">Buttons and panes in liquid glass</string>
     <string name="settings_shape_circle">Circle</string>
     <string name="settings_shape_square">Square</string>
     <string name="settings_shape_cookie_4">Cookie 4</string>
@@ -167,20 +168,21 @@
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
 
-    <!-- The guide -->
+    <!-- The guide. The summaries as Frontr's tiles: what it does in one sentence, then "Tap to choose."
+         (https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/feature/welcome/WelcomeScreen.kt#rememberSetupTiles) -->
     <string name="guide_what">Home screen</string>
     <string name="guide_start">Start</string>
     <string name="guide_home">Make Launcher your home app</string>
     <string name="guide_home_name">Home app</string>
     <string name="guide_home_on">Launcher</string>
     <string name="guide_home_off">Not chosen</string>
-    <string name="guide_home_summary">Launcher is the screen the Home button opens. Tap to choose it in Android\'s settings.</string>
+    <string name="guide_home_summary">Launcher is the screen the Home button opens. Tap to choose.</string>
     <string name="guide_usage">Allow usage access</string>
     <string name="guide_usage_name">Usage access</string>
-    <string name="guide_usage_summary">Launcher reads which apps you open, for Recents and the order of Apps. Without it, Recents stays empty and apps are listed from A to Z. Tap to open Android\'s usage access page. GutapK can grant it over ADB.</string>
+    <string name="guide_usage_summary">Launcher reads which apps you open, for Recents and the order of Apps. Tap to choose.</string>
     <string name="guide_dots">Show notification dots</string>
     <string name="guide_dots_name">Notification dots</string>
-    <string name="guide_dots_summary">An app with a notification gets a dot on its icon; this needs notification access. Without it, dots stay off. Tap to open Android\'s notification access page. GutapK can grant it over ADB: cmd notification allow_listener %1$s</string>
+    <string name="guide_dots_summary">An app with a notification gets a dot on its icon. Tap to choose.</string>
     <string name="guide_allowed">Allowed</string>
     <string name="guide_not_allowed">Not allowed</string>
     <string name="guide_on">On</string>

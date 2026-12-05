@@ -91,7 +91,7 @@ fun ListRow(
             Column(Modifier.weight(1f).padding(start = if (leading != null) 14.dp else 0.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 if (second != null) Text(second, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (third != null) Text(third, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (third != null) Text(third, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             trailing?.invoke()
         }

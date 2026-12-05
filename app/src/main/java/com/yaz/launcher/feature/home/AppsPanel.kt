@@ -55,6 +55,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,7 +72,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,6 +95,7 @@ import com.yaz.launcher.ui.component.ShadeInterpolation
 import com.yaz.launcher.ui.component.PillItem
 import com.yaz.launcher.ui.component.PillMenu
 import com.yaz.launcher.ui.component.PillMotion
+import com.yaz.launcher.ui.component.ReadableMinSize
 import com.yaz.launcher.ui.component.navigationBarBottom
 import com.yaz.launcher.ui.component.entrancePop
 import com.yaz.launcher.ui.component.rememberPillMenu
@@ -95,6 +103,7 @@ import com.yaz.launcher.ui.component.sinkClickable
 import com.yaz.launcher.ui.component.softTopEdge
 import com.yaz.launcher.ui.icon.AppIcons
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
 
 private const val COLUMNS = 3
 
@@ -146,15 +155,21 @@ fun AppsPanel(
         // setInsets' margins: the panel's content keeps clear of the side bars and the cut-out (the panel itself, with its drag, stays flush).
         BoxWithConstraints(Modifier.fillMaxSize().setInsets()) {
             val density = LocalDensity.current
-            val label = MaterialTheme.typography.labelMedium
+            val label = MaterialTheme.typography.cellLabel
             val lineHeight = with(density) { label.lineHeight.toDp() }
             // A column is a third of the pane on a side: three show, the fourth starts at the edge once scrolled. At the bottom, as many as fit.
             val columns = if (edge == Panel.BOTTOM) (maxWidth / BOTTOM_COLUMN).toInt().coerceIn(COLUMNS, 10) else COLUMNS
             val columnWidth = maxWidth / columns
             // One icon size, relative to the column.
             val iconSize = (columnWidth * 0.6f).coerceIn(44.dp, 72.dp)
-            // A slot holds the icon and the label's two lines.
-            val rowHeight = CELL_PAD * 2 + iconSize + LABEL_GAP + lineHeight * 2
+            // A slot holds the icon and the label's two lines, the room of the tallest name drawn (rememberLabelHeight), the parts summed in
+            // pixels as the cell's paddings and the icon's size round them, so the label is given all of that room.
+            val profileTitles = if (state.profiles.any { it.kind == ProfileKind.WORK || it.kind == ProfileKind.PRIVATE }) listOf(
+                stringResource(R.string.apps_work), stringResource(R.string.work_apps_paused_title), stringResource(R.string.apps_private),
+                stringResource(R.string.ps_container_settings), stringResource(R.string.ps_add_button_label)
+            ) else emptyList()
+            val labelHeight = rememberLabelHeight(pinned.map { it.pin.label } + state.apps.map { it.label } + state.others.map { it.label } + profileTitles, label, columnWidth)
+            val rowHeight = with(density) { (CELL_PAD.roundToPx() * 2 + iconSize.roundToPx() + LABEL_GAP.roundToPx()).toDp() } + labelHeight
             val usable = maxHeight - TOP - lineHeight
             val rows = (usable / rowHeight).toInt().coerceAtLeast(1)
             // The work profile and the private space, each with its apps (an empty one still shows its title and button).
@@ -400,7 +415,7 @@ private fun ProfileCell(
                     if (beside != null) onBesideClick()
                     else if (currentState != UserProfileManager.STATE_TRANSITION) actions.setQuiet(profile, !profile.quiet)
                 })
-                .padding(horizontal = 2.dp, vertical = CELL_PAD)
+                .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
         ) {
             Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) {
                 if (ground != null) {
@@ -467,7 +482,7 @@ private fun PinnedCell(row: PinnedRow, iconSize: Dp, actions: HomeActions, seen:
                 // The long click's label for TalkBack: the menu's one action (BubbleTextView.java#L535-L545, as the app cells).
                 .semantics { onLongClick(label = remove, action = null) }
                 .sinkClickable(row.pin.label, onLongClick = menu::open, onClick = { actions.launchPinned(row.pin, launchSource.getActivityLaunchOptions()) })
-                .padding(horizontal = 2.dp, vertical = CELL_PAD)
+                .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
         ) {
             AppIcon(row.app, iconSize, launchSource.iconBounds)
             CellLabel(row.pin.label)
@@ -476,23 +491,70 @@ private fun PinnedCell(row: PinnedRow, iconSize: Dp, actions: HomeActions, seen:
     }
 }
 
-// The label under an icon: two lines at most, never cut or ellipsized, a longer name shrinking down to 9 sp, Compose's TextAutoSize.StepBased
-// (https://developer.android.com/reference/kotlin/androidx/compose/foundation/text/TextAutoSize).
+// The style of the name under an icon: Material 3's bodyMedium, 14 sp, as Frontr's names (nothing under 14 sp, Suite U1:
+// https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/ui/theme/Type.kt#Typography), centred; a word wider than the
+// line breaks with a hyphen, Hyphens.Auto at syllable boundaries with the greedy LineBreak.Simple as the kit's WholeText (ui/component/
+// GroupLabelSize.kt: a word is moved whole to the next line, only one wider than a line is split).
+// https://github.com/androidx/androidx/blob/androidx-main/compose/ui/ui-text/src/commonMain/kotlin/androidx/compose/ui/text/style/Hyphens.kt#Hyphens
+// not ported: None, Unspecified, valueOf, toString (Hyphens' other values and its serialisation: the label takes Auto alone)
+// CellLabel draws with it and rememberLabelHeight measures the cells of Apps and Recents with it.
+internal val Typography.cellLabel: TextStyle
+    get() = bodyMedium.copy(textAlign = TextAlign.Center, lineBreak = LineBreak.Simple, hyphens = Hyphens.Auto)
+
+// The label under an icon, in [cellLabel]: two lines at most (BubbleTextView's android:maxLines="2"). A longer name shrinks from the style's size
+// (larger under Settings' Text size) down to ReadableMinSize, 14 sp, never under (Compose's TextAutoSize.StepBased, its overflow the ellipsis of
+// the second line), a word wider than the line breaks with a hyphen, and what is left past the second line ends in an ellipsis.
 @Composable
 internal fun CellLabel(text: String) {
-    val style = MaterialTheme.typography.labelMedium
+    val style = MaterialTheme.typography.cellLabel
     BasicText(
         text,
-        style = style.copy(color = LocalContentColor.current, textAlign = TextAlign.Center),
+        style = style.copy(color = LocalContentColor.current),
         maxLines = 2,
-        autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+        overflow = TextOverflow.Ellipsis,
+        autoSize = TextAutoSize.StepBased(minFontSize = ReadableMinSize, maxFontSize = style.fontSize, stepSize = 0.5.sp),
         modifier = Modifier.padding(top = LABEL_GAP)
     )
 }
 
+// The height the names take under the icons: the tallest of [labels] laid out as CellLabel lays it out (its [style], softWrap, two maxLines at most,
+// TextOverflow.Ellipsis) within the cell's text width, never less than two of the style's lines (Trebuchet's cell keeps the room of its label's
+// lines whatever the name). Some scripts stand taller than the style's line height (an Arabic line 57 px where bodyMedium's is 52.5 px) and the
+// 200 % font scales the line height apart from the size, so the room is measured on the names themselves: a cell measured on two line heights
+// alone made Compose fit the ellipsis to one line (MultiParagraph: "Constraints.maxHeight helps defining the number of lines that fit with
+// ellipsis"). Each name laid out by TextMeasurer.measure with the cell's density and layoutDirection, the constraints' maxWidth the cell's width
+// less CELL_SIDE on each side in pixels as the padding rounds them; once per list, style and width.
+// https://github.com/androidx/androidx/blob/androidx-main/compose/ui/ui-text/src/commonMain/kotlin/androidx/compose/ui/text/TextMeasurer.kt#measure
+// not ported: measure (TextMeasurer's own, called as it is)
+@Composable
+internal fun rememberLabelHeight(labels: List<String>, style: TextStyle, cellWidth: Dp): Dp {
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    return remember(labels, style, cellWidth, density, layoutDirection) {
+        with(density) {
+            val constraints = Constraints(maxWidth = (cellWidth.roundToPx() - CELL_SIDE.roundToPx() * 2).coerceAtLeast(0))
+            val lines = ceil(style.lineHeight.toPx() * 2).toInt()
+            val tallest = labels.maxOfOrNull { text ->
+                textMeasurer.measure(
+                    text = text,
+                    style = style,
+                    overflow = TextOverflow.Ellipsis,
+                    softWrap = true,
+                    maxLines = 2,
+                    constraints = constraints,
+                    layoutDirection = layoutDirection,
+                    density = density
+                ).size.height
+            } ?: 0
+            maxOf(tallest, lines).toDp()
+        }
+    }
+}
+
 /**
- * One app: its icon, its label under it (two lines at most, shrinking to fit rather than cut). Tap starts it; a long press opens
- * the menu with its shortcuts, App info and Uninstall.
+ * One app: its icon, its label under it (two lines at most, at 14 sp at least, a long word hyphenated, the rest ellipsized). Tap starts it; a
+ * long press opens the menu with its shortcuts, App info and Uninstall.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -551,7 +613,7 @@ private fun AppCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, seen: M
                     },
                     onClick = { actions.launchFrom(entry, launchSource.getActivityLaunchOptions()) }
                 )
-                .padding(horizontal = 2.dp, vertical = CELL_PAD)
+                .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
         ) {
             AppIcon(entry, iconSize, launchSource.iconBounds)
             CellLabel(entry.label)
@@ -562,6 +624,7 @@ private fun AppCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, seen: M
 
 private val TOP = 14.dp
 internal val CELL_PAD = 6.dp
+internal val CELL_SIDE = 2.dp
 internal val LABEL_GAP = 4.dp
 
 /** About as wide as a column at the bottom. */

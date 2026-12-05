@@ -131,9 +131,6 @@ fun guideTiles(
     onUsage: () -> Unit = {},
     onDots: () -> Unit = {}
 ): List<SetupTile> {
-    val context = LocalContext.current
-    // The component as the manifest names it, the debug package included: the string GutapK sends over ADB.
-    val listener = remember { NotificationDots.component(context).flattenToString() }
     val homeName = stringResource(R.string.guide_home_name)
     val homeTitle = stringResource(R.string.guide_home)
     val usageName = stringResource(R.string.guide_usage_name)
@@ -158,7 +155,7 @@ fun guideTiles(
         SetupTile(
             id = "dots", name = dotsName, title = dotsTitle, icon = AppIcons.Notifications,
             state = stringResource(if (dots) R.string.guide_on else R.string.guide_off),
-            summary = stringResource(R.string.guide_dots_summary, listener),
+            summary = stringResource(R.string.guide_dots_summary),
             done = dots, required = false,
             onClick = onDots
         )

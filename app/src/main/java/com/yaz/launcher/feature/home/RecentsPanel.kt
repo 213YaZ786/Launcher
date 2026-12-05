@@ -7,7 +7,7 @@ package com.yaz.launcher.feature.home
 //   its own vertical state, two anchors, the icon following the finger and fading as it goes.
 // - The long press is the panes kit's PillMenu (SMS's message menu): Remove from list, Hide (Trebuchet's hidden apps, same as the apps panel), Force stop (Android's App info, where the
 //   button is; no app can stop another).
-// - Without usage access, the "dead end handled" rule: a short instruction and the button that opens Android's usage access page.
+// - Without usage access, the "dead end handled" rule: a short title and the button that opens Android's usage access page.
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.DraggableAnchors
@@ -72,9 +72,10 @@ fun RecentsPanel(
         // ActivityAllAppsContainerView.setInsets' margins (AppsPanel.kt's setInsets): the icons keep clear of the side bars and the cut-out.
         BoxWithConstraints(Modifier.fillMaxSize().setInsets(), contentAlignment = Alignment.Center) {
             when {
+                // The title alone and its button (an empty message draws nothing), as Frontr's EmptyZone with its action.
                 !state.usageGranted -> EmptyZone(
                     title = stringResource(R.string.recents_usage_title),
-                    message = stringResource(R.string.recents_usage_text),
+                    message = "",
                     iconShape = null,
                     actionLabel = stringResource(R.string.recents_usage_allow),
                     onAction = actions.allowUsage
@@ -86,10 +87,12 @@ fun RecentsPanel(
                 )
                 else -> {
                     val density = LocalDensity.current
-                    val lineHeight = with(density) { MaterialTheme.typography.labelMedium.lineHeight.toDp() }
                     val columns = ((maxWidth - SIDE * 2) / 84.dp).toInt().coerceIn(3, 6)
                     val iconSize = ((maxWidth - SIDE * 2) / columns * 0.6f).coerceIn(44.dp, 64.dp)
-                    val rowHeight = CELL_PAD * 2 + iconSize + LABEL_GAP + lineHeight * 2
+                    // The room of the tallest name in the label's own style (AppsPanel.kt's cellLabel and rememberLabelHeight), summed in pixels as
+                    // the Apps panel sums its cells.
+                    val labelHeight = rememberLabelHeight(state.recents.map { it.label }, MaterialTheme.typography.cellLabel, (maxWidth - SIDE * 2) / columns)
+                    val rowHeight = with(density) { (CELL_PAD.roundToPx() * 2 + iconSize.roundToPx() + LABEL_GAP.roundToPx()).toDp() } + labelHeight
                     // Rows are not scrolled: what does not fit on the page shows when a row above leaves.
                     val rows = ((maxHeight - TOP - BOTTOM) / rowHeight).toInt().coerceAtLeast(1)
                     val shown = state.recents.take(rows * columns)
@@ -166,7 +169,7 @@ private fun RecentCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, seen
                 // sinkClickable's (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/BubbleTextView.java#L535-L545).
                 .semantics { contentDescription = description; onLongClick(label = options, action = null) }
                 .sinkClickable(label = description, onLongClick = menu::open, onClick = { actions.launchFrom(entry, launchSource.getActivityLaunchOptions()) })
-                .padding(horizontal = 2.dp, vertical = CELL_PAD)
+                .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
         ) {
             AppIcon(entry, iconSize, launchSource.iconBounds)
             // BubbleTextView.applyLabel / the label's two lines (android:maxLines="2"): AppsPanel's CellLabel, the same label as the Apps panel's cell, so a long name
