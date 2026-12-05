@@ -1,0 +1,2 @@
+Fixes
+An update waiting in Store shows as Material's badge: a red dot at the icon's top corner.
