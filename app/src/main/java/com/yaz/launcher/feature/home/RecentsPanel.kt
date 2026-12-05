@@ -36,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yaz.launcher.R
@@ -46,7 +47,9 @@ import com.yaz.launcher.ui.component.ShadeInterpolation
 import com.yaz.launcher.ui.component.PillItem
 import com.yaz.launcher.ui.component.PillMenu
 import com.yaz.launcher.ui.component.PillMotion
+import com.yaz.launcher.ui.component.ReadableMinSize
 import com.yaz.launcher.ui.component.entrancePop
+import com.yaz.launcher.ui.component.lineBreakParts
 import com.yaz.launcher.ui.component.rememberHaptics
 import com.yaz.launcher.ui.component.rememberPillMenu
 import com.yaz.launcher.ui.component.sinkClickable
@@ -87,11 +90,30 @@ fun RecentsPanel(
                 )
                 else -> {
                     val density = LocalDensity.current
-                    val columns = ((maxWidth - SIDE * 2) / 84.dp).toInt().coerceIn(3, 6)
+                    val label = MaterialTheme.typography.cellLabel
+                    val measurer = rememberTextMeasurer()
+                    // The widest word of the names at the floor a name may shrink to, ReadableMinSize in the label's own style, measured as the
+                    // kit's groupLabelSize measures a group's words (lineBreakParts, each on one line with TextMeasurer): a cell is 84 dp, or that
+                    // word and the cell's two sides when wider, so a word that fits a line at 14 sp gets one; 3 to 6 columns. A word wider at
+                    // 14 sp than the line of a 3-column cell is left out: it is hyphenated whatever the columns, and must not cost the other names
+                    // theirs.
+                    // https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/ui/component/GroupLabelSize.kt#groupLabelSize
+                    // not ported: groupLabelSize's ladder of sizes (the columns count on the floor alone; CellLabel's AutoSizeLineBreakParts
+                    // gives each name its size)
+                    val labels = state.recents.map { it.label }
+                    val limit = with(density) { ((maxWidth - SIDE * 2) / 3).roundToPx() - CELL_SIDE.roundToPx() * 2 }
+                    val wordPx = remember(labels, label, measurer, density, limit) {
+                        labels.flatMap { lineBreakParts(it) }.distinct()
+                            .map { measurer.measure(it, label.copy(fontSize = ReadableMinSize), softWrap = false, maxLines = 1, density = density).size.width }
+                            .filter { it <= limit }
+                            .maxOrNull() ?: 0
+                    }
+                    val cell = maxOf(84.dp, with(density) { (wordPx + CELL_SIDE.roundToPx() * 2).toDp() })
+                    val columns = ((maxWidth - SIDE * 2) / cell).toInt().coerceIn(3, 6)
                     val iconSize = ((maxWidth - SIDE * 2) / columns * 0.6f).coerceIn(44.dp, 64.dp)
                     // The room of the tallest name in the label's own style (AppsPanel.kt's cellLabel and rememberLabelHeight), summed in pixels as
                     // the Apps panel sums its cells.
-                    val labelHeight = rememberLabelHeight(state.recents.map { it.label }, MaterialTheme.typography.cellLabel, (maxWidth - SIDE * 2) / columns)
+                    val labelHeight = rememberLabelHeight(labels, label, (maxWidth - SIDE * 2) / columns)
                     val rowHeight = with(density) { (CELL_PAD.roundToPx() * 2 + iconSize.roundToPx() + LABEL_GAP.roundToPx()).toDp() } + labelHeight
                     // Rows are not scrolled: what does not fit on the page shows when a row above leaves.
                     val rows = ((maxHeight - TOP - BOTTOM) / rowHeight).toInt().coerceAtLeast(1)

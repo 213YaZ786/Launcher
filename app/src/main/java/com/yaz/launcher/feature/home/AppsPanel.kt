@@ -50,7 +50,6 @@ import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +71,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.Hyphens
@@ -79,8 +80,11 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.yaz.launcher.R
 import com.yaz.launcher.data.apps.AppActions
@@ -95,7 +99,9 @@ import com.yaz.launcher.ui.component.ShadeInterpolation
 import com.yaz.launcher.ui.component.PillItem
 import com.yaz.launcher.ui.component.PillMenu
 import com.yaz.launcher.ui.component.PillMotion
+import com.yaz.launcher.ui.component.AutoSizeLineBreakParts
 import com.yaz.launcher.ui.component.ReadableMinSize
+import com.yaz.launcher.ui.component.lineBreakParts
 import com.yaz.launcher.ui.component.navigationBarBottom
 import com.yaz.launcher.ui.component.entrancePop
 import com.yaz.launcher.ui.component.rememberPillMenu
@@ -104,6 +110,7 @@ import com.yaz.launcher.ui.component.softTopEdge
 import com.yaz.launcher.ui.icon.AppIcons
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
+import kotlin.math.floor
 
 private const val COLUMNS = 3
 
@@ -501,29 +508,50 @@ private fun PinnedCell(row: PinnedRow, iconSize: Dp, actions: HomeActions, seen:
 internal val Typography.cellLabel: TextStyle
     get() = bodyMedium.copy(textAlign = TextAlign.Center, lineBreak = LineBreak.Simple, hyphens = Hyphens.Auto)
 
-// The label under an icon, in [cellLabel]: two lines at most (BubbleTextView's android:maxLines="2"). A longer name shrinks from the style's size
-// (larger under Settings' Text size) down to ReadableMinSize, 14 sp, never under (Compose's TextAutoSize.StepBased, its overflow the ellipsis of
-// the second line), a word wider than the line breaks with a hyphen, and what is left past the second line ends in an ellipsis.
+// WholeText's style for a name (ui/component/GroupLabelSize.kt): the line height kept as a ratio of the size (em), so a shrunk name keeps the
+// spacing of its own size rather than that of the larger one. cellLabel already holds WholeText's LineBreak.Simple and Hyphens.Auto. CellLabel
+// draws with it, rememberLabelHeight measures with it.
+// https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/ui/component/GroupLabelSize.kt#L228-L236
+private fun labelStyle(style: TextStyle): TextStyle {
+    val maxFontSize = style.fontSize
+    val lineHeight = if (style.lineHeight.isSp && maxFontSize.isSp && maxFontSize.value > 0f) (style.lineHeight.value / maxFontSize.value).em else style.lineHeight
+    return style.copy(lineHeight = lineHeight)
+}
+
+// The label under an icon, in [cellLabel], drawn as the kit's WholeText draws a name (ui/component/GroupLabelSize.kt): BasicText with
+// AutoSizeLineBreakParts, so while one word of the name is wider than the line it shrinks, from the style's size (larger under Settings' Text size)
+// down to ReadableMinSize, 14 sp, never under; only then does Hyphens.Auto break the word. The colour falls back to LocalContentColor as Material's
+// Text does. Two lines at most (BubbleTextView's android:maxLines="2"), what is left past the second ends in an ellipsis (Suite U1).
+// https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/ui/component/GroupLabelSize.kt#WholeText
+// not ported: WholeText (taken as CellLabel: its modifier the label's gap above it, its color the content colour, its textAlign cellLabel's
+// centring, and two lines at most)
 @Composable
 internal fun CellLabel(text: String) {
     val style = MaterialTheme.typography.cellLabel
+    val maxFontSize = style.fontSize
+    val drawn = labelStyle(style).copy(color = style.color.takeOrElse { LocalContentColor.current })
+    val measurer = rememberTextMeasurer()
+    val autoSize = remember(measurer, drawn) {
+        if (maxFontSize.isSp && maxFontSize.value > ReadableMinSize.value) AutoSizeLineBreakParts(measurer, drawn, ReadableMinSize, maxFontSize, LABEL_STEP) else null
+    }
     BasicText(
         text,
-        style = style.copy(color = LocalContentColor.current),
+        modifier = Modifier.padding(top = LABEL_GAP),
+        style = drawn,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
-        autoSize = TextAutoSize.StepBased(minFontSize = ReadableMinSize, maxFontSize = style.fontSize, stepSize = 0.5.sp),
-        modifier = Modifier.padding(top = LABEL_GAP)
+        autoSize = autoSize
     )
 }
 
-// The height the names take under the icons: the tallest of [labels] laid out as CellLabel lays it out (its [style], softWrap, two maxLines at most,
-// TextOverflow.Ellipsis) within the cell's text width, never less than two of the style's lines (Trebuchet's cell keeps the room of its label's
-// lines whatever the name). Some scripts stand taller than the style's line height (an Arabic line 57 px where bodyMedium's is 52.5 px) and the
-// 200 % font scales the line height apart from the size, so the room is measured on the names themselves: a cell measured on two line heights
-// alone made Compose fit the ellipsis to one line (MultiParagraph: "Constraints.maxHeight helps defining the number of lines that fit with
-// ellipsis"). Each name laid out by TextMeasurer.measure with the cell's density and layoutDirection, the constraints' maxWidth the cell's width
-// less CELL_SIDE on each side in pixels as the padding rounds them; once per list, style and width.
+// The height the names take under the icons: the tallest of [labels] laid out as CellLabel lays it out (its style, labelStyle, at the size its
+// AutoSizeLineBreakParts gives the name, getFontSize below; softWrap, two maxLines at most, TextOverflow.Ellipsis) within the cell's text width,
+// never less than two of the style's lines (Trebuchet's cell keeps the room of its label's lines whatever the name). Some scripts stand taller
+// than the style's line height (an Arabic line 57 px where bodyMedium's is 52.5 px) and the 200 % font scales the line height apart from the
+// size, so the room is measured on the names themselves: a cell measured on two line heights alone made Compose fit the ellipsis to one line
+// (MultiParagraph: "Constraints.maxHeight helps defining the number of lines that fit with ellipsis"). Each name laid out by TextMeasurer.measure
+// with the cell's density and layoutDirection, the constraints' maxWidth the cell's width less CELL_SIDE on each side in pixels as the padding
+// rounds them; once per list, style and width.
 // https://github.com/androidx/androidx/blob/androidx-main/compose/ui/ui-text/src/commonMain/kotlin/androidx/compose/ui/text/TextMeasurer.kt#measure
 // not ported: measure (TextMeasurer's own, called as it is)
 @Composable
@@ -535,10 +563,16 @@ internal fun rememberLabelHeight(labels: List<String>, style: TextStyle, cellWid
         with(density) {
             val constraints = Constraints(maxWidth = (cellWidth.roundToPx() - CELL_SIDE.roundToPx() * 2).coerceAtLeast(0))
             val lines = ceil(style.lineHeight.toPx() * 2).toInt()
+            val drawn = labelStyle(style)
+            val maxFontSize = style.fontSize
             val tallest = labels.maxOfOrNull { text ->
+                // CellLabel's size: its AutoSizeLineBreakParts above ReadableMinSize, the style's size otherwise.
+                val fontSize = if (maxFontSize.isSp && maxFontSize.value > ReadableMinSize.value) {
+                    getFontSize(textMeasurer, drawn, ReadableMinSize, maxFontSize, LABEL_STEP, constraints, text)
+                } else maxFontSize
                 textMeasurer.measure(
                     text = text,
-                    style = style,
+                    style = drawn.copy(fontSize = fontSize),
                     overflow = TextOverflow.Ellipsis,
                     softWrap = true,
                     maxLines = 2,
@@ -550,6 +584,63 @@ internal fun rememberLabelHeight(labels: List<String>, style: TextStyle, cellWid
             maxOf(tallest, lines).toDp()
         }
     }
+}
+
+// The size CellLabel's AutoSizeLineBreakParts gives [text] within [constraints], found the same way: its getFontSize, TextAutoSize.StepBased's
+// search of the largest size from [minFontSize] by [stepSize] up to [maxFontSize], its overflow a part of the text (lineBreakParts) wider than the
+// line (didOverflow). AutoSizeLineBreakParts cannot be asked outside the text's own layout: its receiver, Compose's TextAutoSizeLayoutScope, is
+// sealed and only MultiParagraphLayoutCache makes one, so the same search runs here on the Density the label is laid out with (the scope is that
+// Density).
+// https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/ui/component/GroupLabelSize.kt#AutoSizeLineBreakParts
+// not ported: equals (nothing kept to compare: CellLabel remembers AutoSizeLineBreakParts itself)
+// not ported: hashCode (the same)
+private fun Density.getFontSize(
+    measurer: TextMeasurer,
+    style: TextStyle,
+    minFontSize: TextUnit,
+    maxFontSize: TextUnit,
+    stepSize: TextUnit,
+    constraints: Constraints,
+    text: String
+): TextUnit {
+    val parts = lineBreakParts(text)
+    val step = stepSize.toPx()
+    val smallest = minFontSize.toPx()
+    val largest = maxFontSize.toPx()
+    if (largest <= smallest || step <= 0f) return maxFontSize
+    var min = smallest
+    var max = largest
+
+    var current = (min + max) / 2
+
+    while ((max - min) >= step) {
+        if (didOverflow(measurer, style, constraints, parts, current.toSp())) {
+            max = current
+        } else {
+            min = current
+        }
+        current = (min + max) / 2
+    }
+    // used size minus minFontSize must be divisible by stepSize
+    current = (floor((min - smallest) / step) * step + smallest)
+
+    // We have found a size that fits, but we can still try one step up
+    if ((current + step) <= largest) {
+        if (!didOverflow(measurer, style, constraints, parts, (current + step).toSp())) {
+            current += step
+        }
+    }
+
+    return current.toSp()
+}
+
+// AutoSizeLineBreakParts.didOverflow: a part measured on one line, with no width limit, wider than the line the text is given, at the density and
+// font scale of the label's own layout.
+// https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/ui/component/GroupLabelSize.kt#AutoSizeLineBreakParts
+private fun Density.didOverflow(measurer: TextMeasurer, style: TextStyle, constraints: Constraints, parts: List<String>, fontSize: TextUnit): Boolean {
+    if (!constraints.hasBoundedWidth) return false
+    val sized = style.copy(fontSize = fontSize)
+    return parts.any { measurer.measure(it, sized, softWrap = false, maxLines = 1, density = this).size.width > constraints.maxWidth }
 }
 
 /**
@@ -626,6 +717,9 @@ private val TOP = 14.dp
 internal val CELL_PAD = 6.dp
 internal val CELL_SIDE = 2.dp
 internal val LABEL_GAP = 4.dp
+// AutoSizeLineBreakParts' own stepSize (GroupLabelSize.kt), given to CellLabel's autoSize and to getFontSize alike.
+// https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/ui/component/GroupLabelSize.kt#AutoSizeLineBreakParts
+private val LABEL_STEP = 0.5.sp
 
 /** About as wide as a column at the bottom. */
 private val BOTTOM_COLUMN = 96.dp
