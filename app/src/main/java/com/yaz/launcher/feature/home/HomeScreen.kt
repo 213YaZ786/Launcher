@@ -23,6 +23,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -121,6 +122,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yaz.launcher.R
+import com.yaz.launcher.Routes
+import com.yaz.launcher.SettingsActivity
 import com.yaz.launcher.data.apps.AppActions
 import com.yaz.launcher.data.apps.AppActivities
 import com.yaz.launcher.data.apps.AppEntry
@@ -161,9 +164,8 @@ object AdapterHolder {
 }
 
 /**
- * The home screen with its model: the guide first, then the wallpaper and the panels. [onSettings] opens the Settings screen, [onActivities] the
- * Activities screen of a package. [appsTab] is an intent's ask for the Apps panel on a tab (Launcher.showAllAppsFromIntent), null when none,
- * answered once by [onAppsTabShown].
+ * The home screen with its model: the guide first, then the wallpaper and the panels. Settings and an app's Activities open in SettingsActivity.
+ * [appsTab] is an intent's ask for the Apps panel on a tab (Launcher.showAllAppsFromIntent), null when none, answered once by [onAppsTabShown].
  */
 @Composable
 fun HomeScreen(
@@ -171,9 +173,7 @@ fun HomeScreen(
     homeAnimated: Boolean = true,
     screenOffSignal: Int = 0,
     appsTab: Int? = null,
-    onAppsTabShown: () -> Unit = {},
-    onSettings: () -> Unit = {},
-    onActivities: (String) -> Unit = {}
+    onAppsTabShown: () -> Unit = {}
 ) {
     val model: LauncherModel = koinInject()
     val store: SettingsStore = koinInject()
@@ -218,7 +218,7 @@ fun HomeScreen(
                     runCatching { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
                 }
             },
-            openSettings = onSettings,
+            openSettings = { startSettings(context) },
             // Trebuchet's OptionsPopupView.startWallpaperPicker: not started when the user may not set a wallpaper (a reject haptic stands for its toast).
             openWallpaper = { if (!AppActions.openWallpaper(context)) haptics.reject() },
             // Trebuchet's WorkProfileManager.setWorkProfileEnabled and UserProfileManager.setQuietModeSafely: the tile goes to STATE_TRANSITION, then
@@ -234,7 +234,14 @@ fun HomeScreen(
             installToPrivateSpace = { profile -> if (!AppActions.onClickPrivateSpaceInstall(context.findActivity() ?: context, profile.user)) haptics.reject() },
             refresh = model::refresh,
             hide = { entry -> model.hide(entry.packageName) },
-            openActivities = { entry -> onActivities(entry.packageName) },
+            // A page of Settings opened at once, as SettingsActivity.onPreferenceStartScreen puts the page as the args' root and starts
+            // startPreference with them; the package beside it.
+            openActivities = { entry ->
+                val args = Bundle()
+                args.putString(SettingsActivity.EXTRA_FRAGMENT_ROOT_KEY, Routes.ACTIVITIES)
+                args.putString(Routes.PACKAGE, entry.packageName)
+                SettingsActivity.startPreference(context, args)
+            },
             // A pinned activity that cannot start says so as startActivitySafely does ("Toast.makeText(context, R.string.activity_not_found, ...)",
             // https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/views/ActivityContext.java#L456-L461).
             launchPinned = { pin, source ->
@@ -294,6 +301,21 @@ internal fun onClickAppShortcut(v: LaunchSource?, shortcut: AppEntry, launcher: 
 
 private fun startAppShortcutOrInfoActivity(v: LaunchSource?, item: AppEntry, launcher: Context, haptics: Haptics) {
     if (!AppActions.startActivitySafely(launcher, ComponentName(item.packageName, item.className), item.user, v)) haptics.reject()
+}
+
+// The gear of the panels' header and the wallpaper's menu: Settings in its own window, SettingsActivity, found by its APPLICATION_PREFERENCES
+// filter in this package, in a task of its own and fresh (SettingsActivity.startPreference says why NEW_TASK and CLEAR_TASK). The home is left
+// as it is under it: an open panel is found again on Back.
+// Ported from startSettings of
+// https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/views/OptionsPopupView.java#startSettings
+// not ported: TestLogging.recordEvent (Launcher3's test protocol), Launcher.getLauncher (the context is the home's activity)
+internal fun startSettings(launcher: Context): Boolean {
+    launcher.startActivity(
+        Intent(Intent.ACTION_APPLICATION_PREFERENCES)
+            .setPackage(launcher.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+    )
+    return true
 }
 
 /** Stateless, so a test draws it with fixed data; [initial] is the edge whose panel is open at the start. */
@@ -457,7 +479,6 @@ fun HomeContent(
             openStore = { actions.openStore(); close() },
             openActivities = { actions.openActivities(it); close() },
             launchPinned = { pin, source -> actions.launchPinned(pin, source); close() },
-            openSettings = { actions.openSettings(); close() },
             openPackage = { actions.openPackage(it); close() }
         )
     }
@@ -723,7 +744,7 @@ fun HomeContent(
                     dateMode = dateMode,
                     onOpen = panelActions.openPackage,
                     onSettings = panelActions.openSettings,
-                    // Shut after a launch from the header, as panelActions wraps openPackage and openSettings.
+                    // Shut after a launch from the header, as panelActions wraps openPackage; Settings leaves the panel open under it.
                     onLaunched = { close() },
                     modifier = Modifier
                         .align(Alignment.TopCenter)

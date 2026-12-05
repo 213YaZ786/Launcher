@@ -86,8 +86,19 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- The gear beside the home app in Android's Default apps: Trebuchet's filter on its settings activity
-                 (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/AndroidManifest-common.xml). Settings is a route of this activity. -->
+        </activity>
+
+        <!-- Settings, Hidden apps, Activities and the guide reopened, in an opaque window of their own: Trebuchet's settings activity and its filter,
+             so the gear beside the home app in Android's Default apps opens it
+             (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/AndroidManifest-common.xml): exported for that filter,
+             its own theme, out of Recents once closed (autoRemoveFromRecents). Predictive back off, as the application's. -->
+        <activity
+            android:name=".SettingsActivity"
+            android:label="@string/menu_settings"
+            android:theme="@style/HomeSettings.Theme"
+            android:exported="true"
+            android:autoRemoveFromRecents="true"
+            android:enableOnBackInvokedCallback="false">
             <intent-filter>
                 <action android:name="android.intent.action.APPLICATION_PREFERENCES" />
                 <category android:name="android.intent.category.DEFAULT" />

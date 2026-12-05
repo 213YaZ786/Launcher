@@ -361,7 +361,8 @@ fun PanelHeader(
             }
             if (shown) {
                 // The suite's round glass icon button, at least 44 dp.
-                BoldIconButton(onClick = { haptics.tick(); onSettings() }, modifier = Modifier.sizeIn(minWidth = TARGET, minHeight = TARGET)) {
+                // One tick: BoldIconButton's own.
+                BoldIconButton(onClick = onSettings, modifier = Modifier.sizeIn(minWidth = TARGET, minHeight = TARGET)) {
                     Icon(AppIcons.Settings, contentDescription = settingsLabel)
                 }
             } else {

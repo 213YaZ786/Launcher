@@ -5,7 +5,8 @@ package com.yaz.launcher
 // (https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt):
 // the screen's size set through Robolectric's qualifiers, inspection mode on, one picture each, pixel for pixel (Roborazzi,
 // https://github.com/takahirom/roborazzi). Every page is the app's own composable: Home and its panels over fixed apps, Settings as it opens and
-// with each section open, Activities over a package given to Robolectric's package manager, Hidden apps, the guide read from the system, and
+// with each section open, Activities over a package given to Robolectric's package manager, Hidden apps (these three through SettingsActivity's
+// root, SettingsWindow), the guide read from the system, and
 // Home opening from the guide's Start (frames of the reveal). Settings' dialogs and every long press menu over their real screen, the whole
 // screen taken with its windows.
 // The home is the wallpaper: a plain gradient stands for it here.
@@ -21,6 +22,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect as AndroidRect
+import android.os.Bundle
 import android.os.Process
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -73,7 +75,6 @@ import com.yaz.launcher.data.settings.PinnedActivity
 import com.yaz.launcher.data.settings.SettingsStore
 import com.yaz.launcher.data.settings.ThemeMode
 import com.yaz.launcher.di.appModule
-import com.yaz.launcher.feature.activities.ActivitiesScreen
 import com.yaz.launcher.feature.hidden.HiddenAppsContent
 import com.yaz.launcher.feature.home.Fixtures
 import com.yaz.launcher.feature.home.HomeActions
@@ -394,11 +395,12 @@ class LauncherScreenshotTest {
         Wallpaper { HomeContent(Fixtures.noRecents, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
     }
 
-    // ---- Settings, the real screen over the default settings (the store reads an empty files folder).
+    // ---- Settings, the real screen over the default settings (the store reads an empty files folder), drawn through SettingsActivity's own
+    // root, SettingsWindow and SettingsApp, as its onCreate sets them inside AppSurface (here captureForDevice's frame).
 
     private fun settings(screenshotName: String, open: String? = null) =
         captureMultiDevice(screenshotName, interact = { if (open != null) tap(open) }) {
-            SettingsScreen(onGuide = {}, onHidden = {})
+            SettingsWindow { SettingsApp() }
         }
 
     @Test
@@ -418,7 +420,7 @@ class LauncherScreenshotTest {
     @Test
     fun settingsAppearanceRightToLeft() =
         captureMultiDevice("settings_appearance_rtl", rtl = true, interact = { tap("Appearance") }) {
-            SettingsScreen(onGuide = {}, onHidden = {})
+            SettingsWindow { SettingsApp() }
         }
 
     // The Glass effects tile on the real Settings page, tapped off and on again: the setting AppSurface reads follows each tap. Found by its text
@@ -449,7 +451,7 @@ class LauncherScreenshotTest {
 
     private fun settingsDialog(screenshotName: String, section: String, tile: String) =
         captureMultiDevice(screenshotName, window = true, interact = { tap(section); act(tile) }) {
-            SettingsScreen(onGuide = {}, onHidden = {})
+            SettingsWindow { SettingsApp() }
         }
 
     @Test
@@ -480,22 +482,22 @@ class LauncherScreenshotTest {
     @Test
     fun edgeTabsDialog() = settingsDialog("dialog_edge_tabs", "Appearance", "Edge tabs")
 
-    // ---- Hidden apps: the screen's content over fixed apps (the route reads the model, which loads the phone's apps).
+    // ---- Hidden apps: the screen's content over fixed apps (the route reads the model, which loads the phone's apps), in SettingsActivity's root.
 
     @Test
     fun hiddenApps() = captureMultiDevice("hidden_apps") {
-        HiddenAppsContent(Fixtures.withHidden, onLaunch = {}, onUnhide = {})
+        SettingsWindow { HiddenAppsContent(Fixtures.withHidden, onLaunch = {}, onUnhide = {}) }
     }
 
     // A one-letter name, an Arabic name and the longest name of the list, hidden.
     @Test
     fun hiddenAppsNames() = captureMultiDevice("hidden_apps_names") {
-        HiddenAppsContent(edgeNames.copy(hidden = edgeNames.apps.take(5) + edgeNames.apps[22]), onLaunch = {}, onUnhide = {})
+        SettingsWindow { HiddenAppsContent(edgeNames.copy(hidden = edgeNames.apps.take(5) + edgeNames.apps[22]), onLaunch = {}, onUnhide = {}) }
     }
 
     @Test
     fun hiddenAppsEmpty() = captureMultiDevice("hidden_apps_empty") {
-        HiddenAppsContent(Fixtures.full, onLaunch = {}, onUnhide = {})
+        SettingsWindow { HiddenAppsContent(Fixtures.full, onLaunch = {}, onUnhide = {}) }
     }
 
     // ---- Activities: the real screen over a package given to Robolectric's package manager (ShadowPackageManager.installPackage).
@@ -526,6 +528,14 @@ class LauncherScreenshotTest {
         shadowOf(compose.activity.packageManager).installPackage(info)
     }
 
+    // The args Home's long press gives SettingsActivity for an app's Activities (HomeScreen's openActivities: the page as the args' root, as
+    // https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/settings/SettingsActivity.java#onPreferenceStartScreen
+    // puts it), the package beside it: SettingsApp opens on Activities.
+    private fun activitiesArgs(packageName: String) = Bundle().apply {
+        putString(SettingsActivity.EXTRA_FRAGMENT_ROOT_KEY, Routes.ACTIVITIES)
+        putString(Routes.PACKAGE, packageName)
+    }
+
     @Test
     fun activities() {
         val pkg = "com.example.tools"
@@ -542,13 +552,13 @@ class LauncherScreenshotTest {
         )
         // One activity already in the Apps panel, so its row shows the pin.
         GlobalContext.get().get<SettingsStore>().update { it.copy(pinned = listOf(PinnedActivity(pkg, "$pkg.X", 0L, "X"))) }
-        captureMultiDevice("activities", interact = { waitFor("Internal debug") }) { ActivitiesScreen(pkg) }
+        captureMultiDevice("activities", interact = { waitFor("Internal debug") }) { SettingsWindow { SettingsApp(activitiesArgs(pkg)) } }
     }
 
     @Test
     fun activitiesEmpty() {
         install("com.example.empty", "Empty", emptyList())
-        captureMultiDevice("activities_empty", interact = { waitFor("No activities") }) { ActivitiesScreen("com.example.empty") }
+        captureMultiDevice("activities_empty", interact = { waitFor("No activities") }) { SettingsWindow { SettingsApp(activitiesArgs("com.example.empty")) } }
     }
 
     // ---- The long press menus: the real screens, the item long pressed through its own action, the menu's window over the page (PillMenu: the
@@ -601,13 +611,13 @@ class LauncherScreenshotTest {
             )
         )
         val long = "Advanced network diagnostics and certificate inspector"
-        captureMultiDevice("menu_activity", window = true, interact = { waitFor(long); longPress(hasText(long)) }) { ActivitiesScreen(pkg) }
+        captureMultiDevice("menu_activity", window = true, interact = { waitFor(long); longPress(hasText(long)) }) { SettingsWindow { SettingsApp(activitiesArgs(pkg)) } }
     }
 
     // A hidden app's in Hidden apps: Unhide.
     @Test
     fun hiddenAppMenu() = captureMultiDevice("menu_hidden_app", window = true, interact = { longPress(hasText(Fixtures.withHidden.hidden.first().label)) }) {
-        HiddenAppsContent(Fixtures.withHidden, onLaunch = {}, onUnhide = {})
+        SettingsWindow { HiddenAppsContent(Fixtures.withHidden, onLaunch = {}, onUnhide = {}) }
     }
 
     // ---- The guide: the real screen, its tiles read from the system as the app reads them.

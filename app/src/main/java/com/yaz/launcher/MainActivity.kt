@@ -40,7 +40,7 @@ import org.koin.android.ext.android.inject
 /** Intent.ACTION_SHOW_WORK_APPS, hidden from the SDK: the intent the work profile's launcher shortcut sends the home app. */
 private const val ACTION_SHOW_WORK_APPS = "android.intent.action.SHOW_WORK_APPS"
 
-/** Launcher, the home screen: the app's one window. */
+/** Launcher, the home screen; its settings are SettingsActivity's. */
 class MainActivity : ComponentActivity() {
 
     private val model: LauncherModel by inject()
@@ -55,22 +55,14 @@ class MainActivity : ComponentActivity() {
     // Whether the screens may animate the last Home press: Trebuchet's alreadyOnHome, false when the system brings the home to the front.
     private var homeAnimated by mutableStateOf(true)
 
-    // How many times the apps were asked for by an intent (ACTION_ALL_APPS, ACTION_SHOW_WORK_APPS), and the ask not yet answered by the home
-    // screen: the count makes every route above Home leave, the request opens the panel once Home is in front (the home screen clears it).
-    private var appsSignal by mutableIntStateOf(0)
+    // The apps asked for by an intent (ACTION_ALL_APPS, ACTION_SHOW_WORK_APPS) and not yet answered by the home screen: the request opens the
+    // panel (the home screen clears it).
     private var appsTab by mutableStateOf<Int?>(null)
-
-    // How many times Android's Default apps screen (its gear) or an app asked for the settings with ACTION_APPLICATION_PREFERENCES; LauncherApp opens
-    // the Settings route when it goes up.
-    private var settingsSignal by mutableIntStateOf(0)
 
     // Store's MainActivity.onCreate.
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // Trebuchet's AndroidManifest-common.xml gives SettingsActivity the APPLICATION_PREFERENCES filter, so the gear of Default apps opens it. Settings
-        // is a route of this activity: the intent that starts it here opens the route (onNewIntent does the same for the running activity).
-        if (intent?.action == Intent.ACTION_APPLICATION_PREFERENCES) settingsSignal++
         lifecycle.addObserver(LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> model.start(this)
@@ -86,7 +78,7 @@ class MainActivity : ComponentActivity() {
         val systemUiController = SystemUiController(window, window.decorView)
         setContent {
             CompositionLocalProvider(LocalWallpaperColorHints provides hintsOfWallpaper.hints, LocalSystemUiController provides systemUiController) {
-                AppSurface { LauncherApp(homeSignal, homeAnimated, screenOffSignal, appsSignal, appsTab, settingsSignal) { appsTab = null } }
+                AppSurface { LauncherApp(homeSignal, homeAnimated, screenOffSignal, appsTab) { appsTab = null } }
             }
         }
     }
@@ -107,7 +99,7 @@ class MainActivity : ComponentActivity() {
 
     // Launcher.onScreenOnChanged: "Reset AllApps to its initial state": when the screen goes off, goToState(NORMAL) on the Launcher activity only
     // (its Settings is another activity, untouched). The panels close at once, nobody sees them close, and every open menu closes: a count of its
-    // own, read by HomeScreen only (LauncherApp passes it through and never reads it, so Settings and the other routes stay)
+    // own, read by HomeScreen only (LauncherApp passes it through and never reads it)
     // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/Launcher.java#L2144-L2153).
     private fun onScreenOnChanged(isOn: Boolean) {
         if (!isOn) {
@@ -118,7 +110,7 @@ class MainActivity : ComponentActivity() {
     // The Home button or gesture brings an ACTION_MAIN + CATEGORY_HOME intent to the running home (singleTask). Trebuchet's Launcher.onNewIntent
     // does the same on ACTION_MAIN: it closes every open floating view and goes back to the NORMAL state, the bare home
     // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/Launcher.java). Here the count
-    // goes up and the screens read it: LauncherApp leaves Settings and the other routes, HomeScreen closes its panel.
+    // goes up and HomeScreen closes its panel; Settings, another activity, stays in its own task.
     // Trebuchet's rule in the same method: alreadyOnHome = mHasFocus && (intent.getFlags() & FLAG_ACTIVITY_BROUGHT_TO_FRONT) != FLAG_ACTIVITY_BROUGHT_TO_FRONT;
     // the state change and the closing views animate only then (goToState(NORMAL, alreadyOnHome)), otherwise they are instant, the system
     // animating the way home itself. mHasFocus is the window's focus, hasWindowFocus() here.
@@ -141,14 +133,9 @@ class MainActivity : ComponentActivity() {
         } else if (intent.action == Intent.ACTION_ALL_APPS) {
             homeAnimated = alreadyOnHome
             appsTab = AdapterHolder.MAIN
-            appsSignal++
         } else if (intent.action == ACTION_SHOW_WORK_APPS) {
             homeAnimated = alreadyOnHome
             appsTab = AdapterHolder.WORK
-            appsSignal++
-        } else if (intent.action == Intent.ACTION_APPLICATION_PREFERENCES) {
-            // The gear of Android's Default apps (AndroidManifest-common.xml: APPLICATION_PREFERENCES on the settings activity).
-            settingsSignal++
         }
     }
 }

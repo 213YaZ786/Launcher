@@ -20,7 +20,7 @@ val appModule = module {
     single { SettingsStore(androidContext()) }
     single { RemovedRecents(File(androidContext().filesDir, "removed-recents.json")) }
     single { HiddenApps(File(androidContext().filesDir, "hidden-apps.json")) }
-    // The model works only between the home screen's start and stop (MainActivity), in this scope.
+    // The model works only while the home screen or Settings is started (MainActivity, SettingsActivity), in this scope.
     single {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         LauncherModel(androidContext(), AppsRepository(androidContext(), scope), get(), get(), scope)

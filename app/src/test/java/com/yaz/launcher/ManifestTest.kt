@@ -126,7 +126,7 @@ class ManifestTest {
         assertFalse("com.yaz.store.debug" in manifest.packagesSeen())
     }
 
-    // The home (HOME and DEFAULT, with the work profile's SHOW_WORK_APPS), its launcher entry, and the gear of Android's Default apps.
+    // The home (HOME and DEFAULT, with the work profile's SHOW_WORK_APPS) and its launcher entry; the gear of Default apps is SettingsActivity's.
     @Test
     fun `MainActivity keeps every action and category the system and other apps send it`() {
         val main = component("activity", "com.yaz.launcher.MainActivity")
@@ -134,8 +134,7 @@ class ManifestTest {
         assertEquals(
             setOf(
                 "android.intent.action.MAIN",
-                "android.intent.action.SHOW_WORK_APPS",
-                "android.intent.action.APPLICATION_PREFERENCES"
+                "android.intent.action.SHOW_WORK_APPS"
             ),
             actions(main)
         )
@@ -147,6 +146,27 @@ class ManifestTest {
             ),
             categories(main)
         )
+    }
+
+    // Requests.md point 12: Settings is Trebuchet's settings activity with its APPLICATION_PREFERENCES filter
+    // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/AndroidManifest-common.xml), the only component that has
+    // it; predictive back off on it; its theme opaque, read in themes.xml as the style its theme attribute names.
+    @Test
+    fun `SettingsActivity alone takes the gear of Default apps, with predictive back off, in an opaque window`() {
+        val settings = component("activity", "com.yaz.launcher.SettingsActivity")
+        assertEquals("true", settings.attr("exported"))
+        assertEquals(setOf("android.intent.action.APPLICATION_PREFERENCES"), actions(settings))
+        assertEquals(setOf("android.intent.category.DEFAULT"), categories(settings))
+        assertEquals("false", settings.attr("enableOnBackInvokedCallback"))
+        assertEquals(
+            listOf("com.yaz.launcher.SettingsActivity"),
+            application().all("activity").filter { "android.intent.action.APPLICATION_PREFERENCES" in actions(it) }.map { it.attr("name") }
+        )
+        val style = settings.attr("theme").removePrefix("@style/")
+        val themes = parse(File(module(), "src/main/res/values/themes.xml"))
+        val items = themes.all("style").single { it.getAttribute("name") == style }.all("item").associate { it.getAttribute("name") to it.textContent.trim() }
+        assertEquals("false", items["android:windowIsTranslucent"])
+        assertEquals("false", items["android:windowShowWallpaper"])
     }
 
     @Test
