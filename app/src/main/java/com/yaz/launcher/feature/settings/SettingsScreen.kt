@@ -109,8 +109,9 @@ private const val ABOUT = "about"
 fun SettingsScreen(onBack: () -> Unit, onGuide: () -> Unit, onHidden: () -> Unit) {
     val store: SettingsStore = koinInject()
     val settings by store.settings.collectAsState()
-    // The guide's tile says how many steps are left, read from the system as the guide reads them.
-    // Ported from SettingsScreen of Language (our own app, feature/settings/SettingsScreen.kt#SettingsScreen).
+    // The guide's tile says how many steps are left ("N left", "All set"), read from the system as the guide reads them: Frontr's guide tile,
+    // value setup.leftText(), as in SettingsScreen of
+    // https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/feature/settings/SettingsScreen.kt#SettingsScreen
     val setup = rememberSetupTiles()
     SettingsContent(
         settings = settings,

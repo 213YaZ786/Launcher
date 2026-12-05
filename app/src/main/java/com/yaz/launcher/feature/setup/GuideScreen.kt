@@ -1,34 +1,40 @@
 package com.yaz.launcher.feature.setup
 
 // The guide, at the first start and again from Settings, About, as tiles (the user, 2026-11-06: "le tuto en tuile doit être appliqué sur toutes les apps",
-// only the choices that matter). Ported from Language's welcome (feature/welcome/WelcomeScreen.kt: rememberSetupTiles, WelcomeScreen and
-// WelcomeContent, cited at each function), itself FlorisBoard's SetupScreen on Modules' SetupTiles: each step is read from the system again
-// whenever the app comes back from Android's own pages (LifecycleResumeEffect), and turns done by itself.
+// only the choices that matter). Ported from Frontr's welcome, the model of every app's guide (the user, 2026-11-08: the mark, one sentence saying
+// what the app is, the tiles, Start; feature/welcome/WelcomeScreen.kt: rememberSetupTiles, WelcomeScreen and WelcomeContent, cited at each
+// function), itself FlorisBoard's SetupScreen on Modules' SetupTiles: each step is read from the system again whenever the app comes back from
+// Android's own pages (LifecycleResumeEffect), and turns done by itself.
+// not ported: rememberSetup, Setup, OpenDialog, updatesLabel (Frontr's tiles open its choice dialogs; Launcher's open Android's own pages),
+// redditLinksEnabled, openLinkSettings (Reddit's links, Frontr's own)
 // Launcher's three steps; every other setting keeps its default (SettingsStore's Settings) without a question:
 // - Home app (required): RoleManager's ROLE_HOME consent screen (createRequestRoleIntent), started with rememberLauncherForActivityResult,
 //   the request as Trebuchet's ApiWrapper.assignDefaultHomeRole makes it, via DefaultHome; Settings.ACTION_HOME_SETTINGS when Android offers no consent screen;
 // - Usage access (offered): Settings.ACTION_USAGE_ACCESS_SETTINGS, its state read with Usage.granted;
 // - Notification dots (offered): Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS (API 30) for DotListener, its state read with
 //   NotificationManager.isNotificationListenerAccessGranted; GutapK can grant it over ADB (`cmd notification allow_listener <component>`).
-// not ported: the microphone, engine, voice input, voice keyboard, languages and updates steps and the speech model they read (Language's own, not Launcher's).
+// not ported: the media, refresh, updates, notify and links tiles and the stores they read (a Reddit reader's choices, Frontr's own, not Launcher's).
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
-import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -36,12 +42,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -53,13 +58,11 @@ import com.yaz.launcher.data.apps.Usage
 import com.yaz.launcher.data.notify.NotificationDots
 import com.yaz.launcher.data.settings.SettingsStore
 import com.yaz.launcher.feature.home.setInsets
-import com.yaz.launcher.ui.component.BoldButton
 import com.yaz.launcher.ui.component.LoadingMark
 import com.yaz.launcher.ui.component.SetupTile
 import com.yaz.launcher.ui.component.SetupTileGrid
-import com.yaz.launcher.ui.component.leftText
-import com.yaz.launcher.ui.component.requiredDone
-import com.yaz.launcher.ui.component.requiredLeft
+import com.yaz.launcher.ui.component.StartCookie
+import com.yaz.launcher.ui.component.getCurrentAuto
 import com.yaz.launcher.ui.glass.LocalGlass
 import com.yaz.launcher.ui.glass.glassGround
 import com.yaz.launcher.ui.icon.AppIcons
@@ -70,7 +73,7 @@ import org.koin.compose.koinInject
  * (SetupScreen reads isFlorisBoardEnabled, isFlorisBoardSelected and hasNotificationPermission, and sets the current step from them),
  * and turns done by itself. Shared by the guide and by Settings' Guide tile (its value is the count left).
  * Ported from rememberSetupTiles of
- * https://github.com/213YaZ786/Language/blob/main/app/src/main/java/com/yaz/language/feature/welcome/WelcomeScreen.kt#rememberSetupTiles
+ * https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/feature/welcome/WelcomeScreen.kt#rememberSetupTiles
  * not ported: WelcomeScreen (below, as GuideScreen), WelcomeContent (below, as GuideContent)
  */
 @Composable
@@ -116,7 +119,7 @@ fun rememberSetupTiles(): List<SetupTile> {
 /**
  * The three tiles from what the system says, given: the list rememberSetupTiles returns and a test draws with fixed data.
  * Steps: the home app (required), usage access and notification dots (offered), as the SetupTile list of rememberSetupTiles of
- * https://github.com/213YaZ786/Language/blob/main/app/src/main/java/com/yaz/language/feature/welcome/WelcomeScreen.kt#rememberSetupTiles
+ * https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/feature/welcome/WelcomeScreen.kt#rememberSetupTiles
  * not ported: WelcomeScreen (below, as GuideScreen), WelcomeContent (below, as GuideContent)
  */
 @Composable
@@ -163,78 +166,102 @@ fun guideTiles(
 }
 
 /**
- * The guide: the tiles, the tile whose long press is open, Finish held back while the required one is left; the flag is the settings' setupDone.
+ * The guide: the mark, what the app is, the tiles, then Start (Done when reopened from Settings). Laid out as SetupScreen: header, steps,
+ * footer with the one button. Launcher's one difference, kept from its former guide: the home app is needed (a launcher that is not the home
+ * does nothing), so Start while its tile is left runs that tile's own action (the role's consent screen) and the guide stays, the tile
+ * unchecked if the request is refused; once the role is held, Start finishes. The step waited for is the kit's getCurrentAuto
+ * (FlorisStepState's currentAuto), the first required one not done; never a disabled button. Back leaves the guide as finishing does, without
+ * the reveal; the flag is the settings' setupDone.
  * Ported from WelcomeScreen of
- * https://github.com/213YaZ786/Language/blob/main/app/src/main/java/com/yaz/language/feature/welcome/WelcomeScreen.kt#WelcomeScreen
+ * https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/feature/welcome/WelcomeScreen.kt#WelcomeScreen
+ * not ported: WelcomeScreen (it is GuideScreen here)
+ * not ported: followed and openAccounts (Frontr lands on Subreddits while nobody is followed; Launcher has one page, Home)
+ * not ported: explained and SetupTileDialog (the kit's tiles here open no pane of text: a long press does what the tap does)
+ * not ported: close and ChoiceDialog (Frontr's choice dialogs; Launcher's tiles open Android's own pages)
  */
 @Composable
-fun GuideScreen(onFinish: () -> Unit) {
-    val settings: SettingsStore = koinInject()
+fun GuideScreen(
+    onFinish: () -> Unit,
+    // Start (Done) with the button's centre in root coordinates, for the reveal. Back keeps onFinish.
+    onStart: (origin: Offset) -> Unit = { _ -> onFinish() }
+) {
+    val store: SettingsStore = koinInject()
+    // Read once: closing the guide sets setupDone, and the button must not turn to Done while it leaves.
+    val reopened = remember { store.current.setupDone }
     val steps = rememberSetupTiles()
     val finish = {
-        settings.update { it.copy(setupDone = true) }
+        store.update { it.copy(setupDone = true) }
         onFinish()
     }
-    // Back leaves the guide the way Finish does.
+    // Back leaves the guide the way Start does.
     BackHandler(onBack = finish)
 
-    // The kit's tiles open no pane of text: a long press does what the tap does.
-    GuideContent(steps, finish)
+    // Start runs the home app's request while that tile is left; then it finishes and opens Home from the button.
+    GuideContent(steps, reopened, onStart = { origin ->
+        val waiting = steps.getCurrentAuto()?.takeIf { it.required }
+        if (waiting != null) {
+            waiting.onClick()
+        } else {
+            store.update { it.copy(setupDone = true) }
+            onStart(origin)
+        }
+    })
 }
 
 /**
  * What the guide draws from the tiles it is given: the layout of SetupScreen (header, steps, footer with the one button), split from
- * [GuideScreen] so that a picture can be taken with fixed tiles, without the system checks. Ported from WelcomeContent of
- * https://github.com/213YaZ786/Language/blob/main/app/src/main/java/com/yaz/language/feature/welcome/WelcomeScreen.kt#WelcomeContent
+ * [GuideScreen] so that a picture can be taken with fixed tiles, without the system checks.
+ * Ported from WelcomeContent of
+ * https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/feature/welcome/WelcomeScreen.kt#WelcomeContent
+ * (after Language's WelcomeContent and FlorisBoard's SetupScreen), with the centred content block of WhatsNewKit's WhatsNewView body.
+ * not ported: WelcomeContent (it is GuideContent here)
+ * not ported: onExplain (the kit's SetupTileGrid here has no explanation: a long press does what the tap does)
+ * not ported: WhatsNewView's footer band, secondary action sheet, version store, title and feature helper views (the app's line and
+ * SetupTileGrid take their place), the pinned footer (Start ends the block).
+ * not ported: leftText, requiredDone, requiredLeft, BoldButton of the former guide (every tile shows its own check, the round StartCookie is
+ * the one button).
  */
 @Composable
-fun GuideContent(tiles: List<SetupTile>, onFinish: () -> Unit = {}) {
+fun GuideContent(tiles: List<SetupTile>, reopened: Boolean, onStart: (origin: Offset) -> Unit = {}) {
     val steps = tiles
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        // The home is the wallpaper, so the guide brings its own ground (the glass kit's glassGround, as the apps' pages have).
-        modifier = Modifier
-            .fillMaxSize()
-            .glassGround(LocalGlass.current, MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
-            // ActivityAllAppsContainerView.setInsets' left and right margins (feature/home/AppsPanel.kt's setInsets): clear of the side bars and the cut-out.
-            .setInsets()
-    ) {
+    // WhatsNewView's body: the scrolling content is a block centred in the window when shorter than it (the viewport is
+    // the minimum height of the block). Drawn over the whole window, so it keeps clear of the system bars itself.
+    // The home is the wallpaper, so the guide brings its own ground (the glass kit's glassGround, as the apps' pages have).
+    BoxWithConstraints(Modifier.fillMaxSize().glassGround(LocalGlass.current, MaterialTheme.colorScheme.background)) {
+        val screen = maxHeight
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 8.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                // ActivityAllAppsContainerView.setInsets' left and right margins (feature/home/AppsPanel.kt's setInsets): clear of the side bars and the cut-out.
+                .setInsets()
         ) {
-            Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
-            Spacer(Modifier.height(40.dp))
-            LoadingMark(size = 120.dp)
-            Spacer(Modifier.height(20.dp))
-            // Every title in the accent (the user, 2026-10-31), as Modules' SettingsSectionTitle.
-            Text(
-                stringResource(R.string.guide_title),
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.primary,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(steps.leftText(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(24.dp))
-            SetupTileGrid(steps)
-
-            Spacer(Modifier.height(32.dp))
-            val ready = steps.requiredDone()
-            BoldButton(filled = true, enabled = ready, onClick = onFinish) { Text(stringResource(R.string.guide_finish)) }
-            if (!ready) {
-                Spacer(Modifier.height(12.dp))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .widthIn(max = 720.dp).fillMaxWidth().heightIn(min = screen)
+                    .windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 8.dp)
+            ) {
+                // The icon's own animation, as the guide played it before the tiles (the user, 2026-11-07).
+                LoadingMark(size = 160.dp)
+                Spacer(Modifier.height(16.dp))
+                // The model of every app's guide (the user, 2026-11-08): the mark, one sentence saying what the app is, the
+                // tiles, Start. No title, no "Welcome", no "N left": each tile shows its own check.
                 Text(
-                    stringResource(R.string.guide_needed, steps.requiredLeft().joinToString(", ") { it.name }),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    stringResource(R.string.guide_what),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
+                Spacer(Modifier.height(24.dp))
+                SetupTileGrid(steps)
+                Spacer(Modifier.height(40.dp))
+                StartCookie(description = stringResource(if (reopened) R.string.done else R.string.guide_start), onClick = onStart)
+                Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
             }
-            Spacer(Modifier.height(24.dp))
-            Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
         }
     }
 }

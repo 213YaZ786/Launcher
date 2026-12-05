@@ -152,7 +152,8 @@
     <string name="settings_theme_dark">Dark</string>
 
     <!-- The guide -->
-    <string name="guide_title">Welcome to Launcher</string>
+    <string name="guide_what">Home screen</string>
+    <string name="guide_start">Start</string>
     <string name="guide_home">Make Launcher your home app</string>
     <string name="guide_home_name">Home app</string>
     <string name="guide_home_on">Launcher</string>
@@ -168,7 +169,5 @@
     <string name="guide_not_allowed">Not allowed</string>
     <string name="guide_on">On</string>
     <string name="guide_off">Off</string>
-    <string name="guide_needed">Still needed: %1$s</string>
-    <string name="guide_finish">Finish</string>
     <string name="done">Done</string>
 </resources>

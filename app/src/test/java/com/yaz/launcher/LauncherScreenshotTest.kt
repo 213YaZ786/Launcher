@@ -5,7 +5,8 @@ package com.yaz.launcher
 // (https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt):
 // the screen's size set through Robolectric's qualifiers, inspection mode on, one picture each, pixel for pixel (Roborazzi,
 // https://github.com/takahirom/roborazzi). Every page is the app's own composable: Home and its panels over fixed apps, Settings as it opens and
-// with each section open, Activities over a package given to Robolectric's package manager, Hidden apps, the guide read from the system.
+// with each section open, Activities over a package given to Robolectric's package manager, Hidden apps, the guide read from the system, and
+// Home opening from the guide's Start (frames of the reveal).
 // The home is the wallpaper: a plain gradient stands for it here.
 import android.app.AppOpsManager
 import android.app.NotificationManager
@@ -13,6 +14,10 @@ import android.app.role.RoleManager
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect as AndroidRect
 import android.os.Process
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,17 +28,31 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.yaz.launcher.data.apps.LauncherState
@@ -54,6 +73,9 @@ import com.yaz.launcher.feature.settings.SettingsScreen
 import com.yaz.launcher.feature.setup.GuideContent
 import com.yaz.launcher.feature.setup.GuideScreen
 import com.yaz.launcher.feature.setup.guideTiles
+import com.yaz.launcher.ui.component.StartRevealOverlay
+import com.yaz.launcher.ui.component.StartRevealState
+import com.yaz.launcher.ui.component.startRevealHole
 import com.yaz.launcher.ui.glass.LocalGlass
 import com.yaz.launcher.ui.glass.rememberGlassLook
 import com.yaz.launcher.ui.theme.AppTheme
@@ -450,19 +472,139 @@ class LauncherScreenshotTest {
         captureMultiDevice("guide_all_allowed", held = true) { GuideScreen(onFinish = {}) }
     }
 
-    // The guide's content with fixed tiles: nothing done, the home app chosen (Finish open, two left), everything done.
+    // The guide's content with fixed tiles: nothing done, the home app chosen, everything done and reopened from Settings (Done).
     @Test
     fun guideStart() = captureMultiDevice("guide_start", held = true) {
-        GuideContent(guideTiles(home = false, usage = false, dots = false))
+        GuideContent(guideTiles(home = false, usage = false, dots = false), reopened = false)
     }
 
     @Test
     fun guideHome() = captureMultiDevice("guide_home", held = true) {
-        GuideContent(guideTiles(home = true, usage = false, dots = false))
+        GuideContent(guideTiles(home = true, usage = false, dots = false), reopened = false)
     }
 
     @Test
     fun guideDone() = captureMultiDevice("guide_done", held = true) {
-        GuideContent(guideTiles(home = true, usage = true, dots = true))
+        GuideContent(guideTiles(home = true, usage = true, dots = true), reopened = true)
+    }
+
+    // ---- The reveal: after Start, Home opens from the button outward with SystemUI's sparkle ripple (the kit's StartReveal.kt as it is).
+    // A filmstrip: the test clock stopped, advanced to each instant, each frame captured with captureToImage, the frames side by side with their
+    // time: 0, 150, 350, 600, 900, 1250, 1750 ms, phone size, start_reveal_light.png and start_reveal_dark.png, and one frame at 600 ms,
+    // start_reveal_detail_light.png. Home (the wallpaper) lies under the real guide; Start's click runs, and its centre is the origin, as
+    // LauncherApp hands it to StartRevealState.
+    // Ported from StartRevealDraftScreenshotTest of
+    // https://github.com/213YaZ786/Frontr/blob/main/app/src/test/java/com/frontr/app/screenshot/StartRevealDraftScreenshotTest.kt#StartRevealDraftScreenshotTest
+    // not ported: startKoinOnce and stopKoinAgain (this class starts Koin around every test already)
+    // not ported: tile (the draft's fixed tiles; here the app's guideTiles)
+    // not ported: Feed (Frontr's Home; here Launcher's HomeContent over the wallpaper)
+    // not ported: Guide (the draft's copy of WelcomeContent; here the real GuideContent, its Start tapped)
+    // not ported: options (this class's roborazziOptions: pixel for pixel, half size)
+
+    private val times = listOf(0, 150, 350, 600, 900, 1250, 1750)
+
+    // One test per mode (a second setContent in the same test kept the first row's state).
+    @Test
+    fun filmstripLight() = filmstrip(false)
+
+    @Test
+    fun filmstripDark() = filmstrip(true)
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun filmstrip(night: Boolean) {
+        RuntimeEnvironment.setQualifiers("w411dp-h914dp-420dpi")
+        val frames = row(night)
+        sheet(night, frames)
+        if (!night) {
+            frames[times.indexOf(600)].captureRoboImage(
+                "src/test/screenshots/start_reveal_detail_light.png",
+                roborazziOptions = roborazziOptions
+            )
+        }
+    }
+
+    // One row: the guide over Home, Start tapped, a frame at each instant on the stopped clock.
+    private fun row(night: Boolean): List<Bitmap> {
+        compose.mainClock.autoAdvance = false
+        compose.activity.setContent {
+            CompositionLocalProvider(LocalInspectionMode provides true) {
+                AppTheme(darkTheme = night, dynamicColor = false) {
+                    val look = rememberGlassLook(MaterialTheme.colorScheme, true, quiet = true)
+                    CompositionLocalProvider(
+                        LocalGlass provides look,
+                        LocalContentColor provides MaterialTheme.colorScheme.onBackground
+                    ) {
+                        Box(
+                            Modifier
+                                .testTag("stage")
+                                .fillMaxSize()
+                                .clipToBounds()
+                        ) { Reveal() }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+        // Start's own click action, as TalkBack runs it: the same onClick as a tap, without the injected touch whose press ripple moved a
+        // pixel of the 150 ms frame from one run to the next.
+        compose.onNodeWithContentDescription("Start").performSemanticsAction(SemanticsActions.OnClick)
+        val frames = mutableListOf<Bitmap>()
+        var elapsed = 0
+        times.forEach { t ->
+            compose.mainClock.advanceTimeBy((t - elapsed).toLong())
+            elapsed = t
+            frames += compose.onNodeWithTag("stage").captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)
+        }
+        compose.mainClock.autoAdvance = true
+        return frames
+    }
+
+    // The frames joined, the ms under each.
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun sheet(night: Boolean, frames: List<Bitmap>) {
+        val scale = 0.6f
+        val w = (frames[0].width * scale).toInt()
+        val h = (frames[0].height * scale).toInt()
+        val ms = 40
+        val gap = 12
+        val sheet = Bitmap.createBitmap((w + gap) * times.size + gap, h + ms + gap, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(sheet)
+        canvas.drawColor(if (night) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (night) 0xFFFFFFFF.toInt() else 0xFF000000.toInt(); textSize = 26f }
+        val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
+        frames.forEachIndexed { i, frame ->
+            val left = gap + i * (w + gap)
+            canvas.drawBitmap(frame, null, AndroidRect(left, gap, left + w, gap + h), smooth)
+            canvas.drawText("${times[i]} ms", left + 4f, gap + h + 28f, text)
+        }
+        sheet.captureRoboImage(
+            "src/test/screenshots/start_reveal_${if (night) "dark" else "light"}.png",
+            roborazziOptions = roborazziOptions
+        )
+    }
+
+    // Home under, the guide over it with the ripple's hole, the ripple over both while it runs: LauncherApp's Home route. What the app does
+    // at Start's tap: the origin is the button's centre, then the ripple plays on the clock.
+    @Composable
+    private fun Reveal() {
+        val reveal = remember { StartRevealState() }
+        var revealing by remember { mutableStateOf(false) }
+        LaunchedEffect(revealing) {
+            if (revealing) reveal.startRipple {}
+        }
+        Box(Modifier.fillMaxSize()) {
+            Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions()) }
+            Box(Modifier.fillMaxSize().startRevealHole(reveal)) {
+                GuideContent(guideTiles(home = true, usage = true, dots = false), reopened = false, onStart = { origin ->
+                    reveal.origin = origin
+                    reveal.currentPlayTime = 0f
+                    revealing = true
+                })
+            }
+            // As in the app, only while it runs: the overlay takes every touch of the window.
+            if (revealing) StartRevealOverlay(reveal)
+        }
     }
 }

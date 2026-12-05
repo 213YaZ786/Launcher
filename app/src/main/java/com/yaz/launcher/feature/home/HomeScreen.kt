@@ -134,7 +134,6 @@ import com.yaz.launcher.data.settings.PanelKind
 import com.yaz.launcher.data.settings.SettingsStore
 import com.yaz.launcher.data.settings.ThemeMode
 import com.yaz.launcher.feature.settings.SettingsIcons
-import com.yaz.launcher.feature.setup.GuideScreen
 import com.yaz.launcher.ui.component.EdgeTab
 import com.yaz.launcher.ui.component.Haptics
 import com.yaz.launcher.ui.component.PillItem
@@ -185,11 +184,11 @@ fun HomeScreen(
     val context = LocalContext.current
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
-    // The guide, at the first start; again from Settings, About (its own route).
+    // The guide, at the first start, is drawn over this screen by LauncherApp (Home opens from its Start button); again from Settings, About
+    // (its own route). Until it is done, Home shows nothing under it.
     if (!settings.setupDone) {
         // An ask for the apps has nothing to show before the guide is done: it is dropped, not kept for later.
         if (appsTab != null) LaunchedEffect(appsTab) { onAppsTabShown() }
-        GuideScreen(onFinish = {})
         return
     }
     val actions = remember(model, store, context) {

@@ -9,16 +9,23 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.navigation.compose.currentBackStackEntryAsState
 import kotlinx.coroutines.flow.first
 import android.net.Uri
@@ -34,7 +41,10 @@ import com.yaz.launcher.feature.hidden.HiddenAppsScreen
 import com.yaz.launcher.feature.home.HomeScreen
 import com.yaz.launcher.feature.settings.SettingsScreen
 import com.yaz.launcher.feature.setup.GuideScreen
+import com.yaz.launcher.ui.component.StartRevealOverlay
+import com.yaz.launcher.ui.component.StartRevealState
 import com.yaz.launcher.ui.component.UpdatePrompt
+import com.yaz.launcher.ui.component.startRevealHole
 import org.koin.compose.koinInject
 
 /** Long enough to be read as motion, short enough not to be waited on (SMS's navigation/SmsApp.kt, NAV_MS). */
@@ -111,17 +121,70 @@ fun LauncherApp(
         popExitTransition = { if (instant) ExitTransition.None else scaleOut(targetScale = 0.94f, animationSpec = motion.defaultSpatialSpec()) + fadeOut(animationSpec = motion.defaultEffectsSpec()) }
     ) {
         composable(Routes.HOME) {
-            HomeScreen(
-                homeSignal = homeSignal,
-                homeAnimated = homeAnimated,
-                screenOffSignal = screenOffSignal,
-                appsTab = appsTab,
-                onAppsTabShown = onAppsTabShown,
-                onSettings = { nav.navigate(Routes.SETTINGS) },
-                onActivities = { nav.navigate(Routes.activities(it)) }
-            )
-            // The update kit's check, once per launch of the process (Calculator's CalculatorApp.kt).
-            UpdatePrompt(settings.updates, BuildConfig.VERSION_NAME)
+            // The guide opens by itself at the first start, over Home, and stays drawn while Home opens from the Start button outward.
+            // Reopened from Settings, About, it is its own route (below), where Done just goes back.
+            // Ported from MainTabs of
+            // https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/navigation/FrontrApp.kt#L362-L372
+            // https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/navigation/FrontrApp.kt#L426-L453
+            // https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/navigation/FrontrApp.kt#L549-L570
+            // not ported: PredictiveBackHandler (predictive back stays off; GuideScreen's own BackHandler closes the guide)
+            // not ported: go and openAccounts (the tab Frontr opens after its guide; Launcher has Home alone)
+            // not ported: accounts (Frontr opens its guide only for someone who follows nobody; Launcher's guide waits for setupDone alone)
+            // not ported: BuildConfig.DEBUG in UpdatePrompt's test (Launcher's debug build keeps its update check, as before)
+            // not ported: Readable (Frontr's reading width; GuideContent keeps its 720 dp block itself)
+            // not ported: glassGround on the Surface (GuideContent draws its own ground, the home being the wallpaper)
+            // Saveable, so turning the device keeps it open.
+            var showWelcome by rememberSaveable { mutableStateOf(!store.current.setupDone) }
+
+            // The guide stays drawn while Home opens from the Start button outward. Not saved: a turn of the screen ends it.
+            val startReveal = remember { StartRevealState() }
+            var revealing by remember { mutableStateOf(false) }
+            LaunchedEffect(revealing) {
+                if (revealing) startReveal.startRipple { revealing = false }
+            }
+
+            // [origin] is the Start button's centre, null when the guide closes any other way (back).
+            fun closeWelcome(origin: Offset? = null) {
+                showWelcome = false
+                if (!store.current.setupDone) store.update { it.copy(setupDone = true) }
+                if (origin != null && origin != Offset.Unspecified) {
+                    startReveal.origin = origin
+                    startReveal.currentPlayTime = 0f
+                    revealing = true
+                }
+            }
+
+            Box(Modifier.fillMaxSize()) {
+                HomeScreen(
+                    homeSignal = homeSignal,
+                    homeAnimated = homeAnimated,
+                    screenOffSignal = screenOffSignal,
+                    appsTab = appsTab,
+                    onAppsTabShown = onAppsTabShown,
+                    onSettings = { nav.navigate(Routes.SETTINGS) },
+                    onActivities = { nav.navigate(Routes.activities(it)) }
+                )
+                // The update kit's check, once per launch of the process (Calculator's CalculatorApp.kt); never over the guide.
+                if (!showWelcome) UpdatePrompt(settings.updates, BuildConfig.VERSION_NAME)
+
+                // Above Home. A Surface also stops touches from reaching the screen underneath. While the reveal runs, a hole opens in it.
+                if (showWelcome || revealing) {
+                    Surface(
+                        Modifier
+                            .fillMaxSize()
+                            .then(if (revealing) Modifier.startRevealHole(startReveal) else Modifier),
+                        color = Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onBackground
+                    ) {
+                        GuideScreen(
+                            onFinish = { closeWelcome() },
+                            onStart = { origin -> closeWelcome(origin) }
+                        )
+                    }
+                }
+                // The sparkle ripple over the guide and Home, gone with the reveal.
+                if (revealing) StartRevealOverlay(startReveal)
+            }
         }
         composable(Routes.SETTINGS) {
             SettingsScreen(
