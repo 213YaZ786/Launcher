@@ -6,14 +6,17 @@ package com.yaz.launcher
 // the screen's size set through Robolectric's qualifiers, inspection mode on, one picture each, pixel for pixel (Roborazzi,
 // https://github.com/takahirom/roborazzi). Every page is the app's own composable: Home and its panels over fixed apps, Settings as it opens and
 // with each section open, Activities over a package given to Robolectric's package manager, Hidden apps, the guide read from the system, and
-// Home opening from the guide's Start (frames of the reveal).
+// Home opening from the guide's Start (frames of the reveal). Settings' dialogs and every long press menu over their real screen, the whole
+// screen taken with its windows.
 // The home is the wallpaper: a plain gradient stands for it here.
 import android.app.AppOpsManager
 import android.app.NotificationManager
 import android.app.role.RoleManager
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -42,7 +45,12 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -55,8 +63,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import com.yaz.launcher.data.apps.AppActions
 import com.yaz.launcher.data.apps.LauncherState
 import com.yaz.launcher.data.notify.NotificationDots
+import com.yaz.launcher.data.settings.IconShape
 import com.yaz.launcher.data.settings.PanelKind
 import com.yaz.launcher.data.settings.PinnedActivity
 import com.yaz.launcher.data.settings.SettingsStore
@@ -141,7 +152,8 @@ class LauncherScreenshotTest {
      * the 360 dp phone (`_edge_*`). [rtl] draws the phone by day only, in Arabic right to left (the qualifiers ar and ldrtl set the configuration's
      * locale and layout direction, which the edge tabs' windows and Compose's LocalLayoutDirection both follow). [interact] taps what the picture
      * shows opened once the screen has settled. [held] stops the test clock for a page whose mark never rests (an infinite animation keeps
-     * waitForIdle busy for ever): the clock moves by hand, half a second, so the page is drawn once settled.
+     * waitForIdle busy for ever): the clock moves by hand, half a second, so the page is drawn once settled. [window] takes the whole screen,
+     * a dialog's or a menu's window over the page included (see captureForDevice).
      * Ported from captureMultiDevice of
      * https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
      * not ported: captureMultiTheme and generateDescription (the dynamic colour and Android theme pairs: Launcher draws its own scheme only),
@@ -152,28 +164,29 @@ class LauncherScreenshotTest {
         screenshotName: String,
         rtl: Boolean = false,
         held: Boolean = false,
+        window: Boolean = false,
         interact: () -> Unit = {},
         body: @Composable () -> Unit
     ) {
         if (rtl) {
             val (deviceName, qualifiers) = devices.first()
-            captureForDevice("ar-ldrtl-$qualifiers", "src/test/screenshots/${screenshotName}_${deviceName}_light.png", false, false, held, interact, body)
+            captureForDevice("ar-ldrtl-$qualifiers", "src/test/screenshots/${screenshotName}_${deviceName}_light.png", false, false, held, window, interact, body)
             return
         }
         devices.forEach { (deviceName, qualifiers) ->
             listOf(false, true).forEach { darkMode ->
-                captureForDevice(qualifiers, "src/test/screenshots/${screenshotName}_${deviceName}_${if (darkMode) "dark" else "light"}.png", darkMode, false, held, interact, body)
+                captureForDevice(qualifiers, "src/test/screenshots/${screenshotName}_${deviceName}_${if (darkMode) "dark" else "light"}.png", darkMode, false, held, window, interact, body)
             }
         }
         val (deviceName, qualifiers) = devices.first()
         listOf(false, true).forEach { darkMode ->
-            captureForDevice(qualifiers, "src/test/screenshots/${screenshotName}_plain_${deviceName}_${if (darkMode) "dark" else "light"}.png", darkMode, true, held, interact, body)
+            captureForDevice(qualifiers, "src/test/screenshots/${screenshotName}_plain_${deviceName}_${if (darkMode) "dark" else "light"}.png", darkMode, true, held, window, interact, body)
         }
         val savedFontScale = RuntimeEnvironment.getFontScale()
         try {
             edges.forEach { (edge, edgeQualifiers, fontScale) ->
                 RuntimeEnvironment.setFontScale(fontScale)
-                captureForDevice(edgeQualifiers, "src/test/screenshots/${screenshotName}_edge_${edge}.png", false, false, held, interact, body)
+                captureForDevice(edgeQualifiers, "src/test/screenshots/${screenshotName}_edge_${edge}.png", false, false, held, window, interact, body)
             }
         } finally {
             if (RuntimeEnvironment.getFontScale() != savedFontScale) RuntimeEnvironment.setFontScale(savedFontScale)
@@ -186,13 +199,18 @@ class LauncherScreenshotTest {
      * Ported from captureForDevice of
      * https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureForDevice
      * not ported: DeviceConfigurationOverride.DarkMode (AppTheme takes the dark flag itself) and the accessibility checks (see above).
+     * [window]: a dialog or a long press menu is a window of its own, which the root of the page does not hold; the picture is then the
+     * screen's, every window drawn, as Roborazzi's composeDialog sample takes it with captureScreenRoboImage
+     * (https://github.com/takahirom/roborazzi/blob/main/sample-android/src/test/java/com/github/takahirom/roborazzi/sample/WindowCaptureTest.kt#composeDialog).
      */
+    @OptIn(ExperimentalRoborazziApi::class)
     private fun captureForDevice(
         qualifiers: String,
         path: String,
         darkMode: Boolean,
         plain: Boolean,
         held: Boolean,
+        window: Boolean,
         interact: () -> Unit,
         body: @Composable () -> Unit
     ) {
@@ -214,7 +232,11 @@ class LauncherScreenshotTest {
         settle(held)
         interact()
         settle(held)
-        compose.onRoot().captureRoboImage(path, roborazziOptions = roborazziOptions)
+        if (window) {
+            captureScreenRoboImage(path, roborazziOptions = roborazziOptions)
+        } else {
+            compose.onRoot().captureRoboImage(path, roborazziOptions = roborazziOptions)
+        }
     }
 
     private fun settle(held: Boolean) {
@@ -229,6 +251,29 @@ class LauncherScreenshotTest {
     // Waits for a text drawn after a load off the main thread (Activities reads the package on the IO dispatcher).
     private fun waitFor(text: String) {
         compose.waitUntil(10_000L) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    // A tile found by its name and acted on through its own OnClick action, as Compose's testing guide acts on a node: no position on screen
+    // is needed, so a tile below the fold of a phone opens too (https://developer.android.com/develop/ui/compose/testing/interactions;
+    // hasClickAction and performSemanticsAction of
+    // https://github.com/androidx/androidx/blob/androidx-main/compose/ui/ui-test/src/commonMain/kotlin/androidx/compose/ui/test/Filters.kt#hasClickAction).
+    private fun act(text: String) {
+        compose.waitForIdle()
+        compose.onAllNodes(hasText(text) and hasClickAction()).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    // A long press through the node's own OnLongClick action, the one TalkBack runs (Filters.kt's hasKey, with the action's label read):
+    // [matcher] picks the item, [label] the long press it carries (an app is in the Apps panel and in Recents at once, each cell its own label).
+    private fun longPress(matcher: SemanticsMatcher?, label: String? = null) {
+        val longClick = SemanticsMatcher("long press ${label.orEmpty()}") { node ->
+            val action = node.config.getOrNull(SemanticsActions.OnLongClick)
+            action?.action != null && (label == null || action.label == label)
+        }
+        compose.waitForIdle()
+        // The kit's PillMenu lifts the picture its tracker recorded when the item was last drawn; Robolectric draws no frame of its own, so the
+        // screen is drawn once first, as a phone has drawn it before any finger lands (YAZ/Contacts, LongPressMenuScreenshotTest.kt, hold).
+        compose.onRoot().captureToImage()
+        compose.onAllNodes(if (matcher == null) longClick else matcher and longClick).onFirst().performSemanticsAction(SemanticsActions.OnLongClick)
     }
 
     // A stand-in for the wallpaper behind the panels.
@@ -398,6 +443,43 @@ class LauncherScreenshotTest {
         org.junit.Assert.assertTrue(store.current.glass)
     }
 
+    // ---- Settings' dialogs: the real Settings page, its section opened and the tile tapped, the dialog's window over it. Each in every
+    // variant by captureMultiDevice, from
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
+
+    private fun settingsDialog(screenshotName: String, section: String, tile: String) =
+        captureMultiDevice(screenshotName, window = true, interact = { tap(section); act(tile) }) {
+            SettingsScreen(onGuide = {}, onHidden = {})
+        }
+
+    @Test
+    fun themeDialog() = settingsDialog("dialog_theme", "Appearance", "Theme")
+
+    @Test
+    fun textSizeDialog() = settingsDialog("dialog_text_size", "Appearance", "Text size")
+
+    @Test
+    fun dateDialog() = settingsDialog("dialog_date", "Appearance", "Date")
+
+    @Test
+    fun updatesDialog() = settingsDialog("dialog_updates", "About", "Updates")
+
+    @Test
+    fun swipeLeftDialog() = settingsDialog("dialog_swipe_left", "Layout", "Swipe left")
+
+    // A shape other than the first chosen, so the mark is seen to follow the setting: the accent wash with the glass, the ring in `_plain`.
+    @Test
+    fun iconShapeDialog() {
+        GlobalContext.get().get<SettingsStore>().update { it.copy(iconShape = IconShape.COOKIE_7) }
+        settingsDialog("dialog_icon_shape", "Appearance", "Icon shape")
+    }
+
+    @Test
+    fun backgroundDimDialog() = settingsDialog("dialog_background_dim", "Appearance", "Background dim")
+
+    @Test
+    fun edgeTabsDialog() = settingsDialog("dialog_edge_tabs", "Appearance", "Edge tabs")
+
     // ---- Hidden apps: the screen's content over fixed apps (the route reads the model, which loads the phone's apps).
 
     @Test
@@ -467,6 +549,65 @@ class LauncherScreenshotTest {
     fun activitiesEmpty() {
         install("com.example.empty", "Empty", emptyList())
         captureMultiDevice("activities_empty", interact = { waitFor("No activities") }) { ActivitiesScreen("com.example.empty") }
+    }
+
+    // ---- The long press menus: the real screens, the item long pressed through its own action, the menu's window over the page (PillMenu: the
+    // item lifted, GlassMenu's groups under it). Each in every variant by captureMultiDevice, from
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
+
+    // The wallpaper's: Wallpaper and Settings (Trebuchet's OptionsPopupView), from the node's "Home options" long press.
+    @Test
+    fun wallpaperMenu() = captureMultiDevice("menu_wallpaper", window = true, interact = { longPress(null, "Home options") }) {
+        Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions()) }
+    }
+
+    // An app's in the Apps panel: its four shortcuts (the last with a long name), Activities, App info, Hide, then Uninstall in red. HomeActions'
+    // shortcuts and getButtonType answer as the default home with an app that can be uninstalled; no recents, so the app's only cell is the panel's.
+    private fun shortcut(id: String, label: String) =
+        ShortcutInfo.Builder(compose.activity, id).setShortLabel(label).setIntent(Intent(Intent.ACTION_VIEW)).build()
+
+    @Test
+    fun appMenu() {
+        val shortcuts = listOf(
+            shortcut("scientific", "Scientific"),
+            shortcut("history", "History"),
+            shortcut("converter", "Converter"),
+            shortcut("currencies", "Convert currencies at today's exchange rates")
+        )
+        val actions = HomeActions(shortcuts = { shortcuts }, getButtonType = { AppActions.UNINSTALL })
+        captureMultiDevice("menu_app", window = true, interact = { longPress(hasContentDescription("Calculator"), "Shortcut Menu") }) {
+            Wallpaper { HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT) }
+        }
+    }
+
+    // A recent's: Remove from list, Hide, then Force stop in red; the cell found by its own "Options" long press (the Apps panel holds the app too).
+    @Test
+    fun recentMenu() = captureMultiDevice("menu_recent", window = true, interact = {
+        longPress(hasContentDescription(Fixtures.full.recents.first().label), "Options")
+    }) {
+        Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
+    }
+
+    // An activity's in Activities: Add to Apps, on the row with the longest name.
+    @Test
+    fun activityMenu() {
+        val pkg = "com.example.tools"
+        install(
+            pkg, "Tools",
+            listOf(
+                activity(pkg, "MainActivity", "Tools"),
+                activity(pkg, "settings.AdvancedNetworkDiagnosticsAndCertificateInspectorActivity", "Advanced network diagnostics and certificate inspector"),
+                activity(pkg, "X", "X")
+            )
+        )
+        val long = "Advanced network diagnostics and certificate inspector"
+        captureMultiDevice("menu_activity", window = true, interact = { waitFor(long); longPress(hasText(long)) }) { ActivitiesScreen(pkg) }
+    }
+
+    // A hidden app's in Hidden apps: Unhide.
+    @Test
+    fun hiddenAppMenu() = captureMultiDevice("menu_hidden_app", window = true, interact = { longPress(hasText(Fixtures.withHidden.hidden.first().label)) }) {
+        HiddenAppsContent(Fixtures.withHidden, onLaunch = {}, onUnhide = {})
     }
 
     // ---- The guide: the real screen, its tiles read from the system as the app reads them.
