@@ -1,0 +1,3 @@
+Fixes
+Recents and Apps show icons of one size.
+An app leaving Recents fades out and the others slide into place.
