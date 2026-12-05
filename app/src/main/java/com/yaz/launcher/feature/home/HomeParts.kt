@@ -3,18 +3,12 @@ package com.yaz.launcher.feature.home
 // The pieces the panels share.
 // - AppIcon: an app's icon in a pane of glass of the chosen shape (the pane as the base kit's GlassIcon, a ZoneSurface), the layers made into
 //   bitmaps at the size shown as Store's AppIcon does (YAZ/Store at HEAD, feature/home/AppIcon.kt), cut to the shape, themed if asked.
-// - GridRows: rows of equal columns, each slot of equal weight, so a short last row keeps the columns; Compose's Row and Modifier.weight
-//   (https://developer.android.com/develop/ui/compose/layouts/basics). The Recents panel is made of it.
 // - HomeActions: what the panels ask of the screen; the stateful HomeScreen answers with AppActions and AppShortcuts.
 import android.content.pm.ShortcutInfo
 import android.graphics.Rect
 import android.view.View
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -211,25 +205,6 @@ class LaunchSourceTracker(private val v: View) {
 internal fun rememberLaunchSource(): LaunchSourceTracker {
     val view = LocalView.current
     return remember(view) { LaunchSourceTracker(view) }
-}
-
-/**
- * [items] in rows of [columns] equal slots, each row at least [rowHeight] high (a minimum: a longer name makes its row taller),
- * the slot's content centred at the top.
- */
-@Composable
-fun <T> GridRows(items: List<T>, columns: Int, rowHeight: Dp, modifier: Modifier = Modifier, cell: @Composable (index: Int, item: T) -> Unit) {
-    Column(modifier) {
-        items.chunked(columns).forEachIndexed { r, row ->
-            Row(Modifier.fillMaxWidth().heightIn(min = rowHeight)) {
-                repeat(columns) { c ->
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                        row.getOrNull(c)?.let { cell(r * columns + c, it) }
-                    }
-                }
-            }
-        }
-    }
 }
 
 /** What the panels ask of the screen. */

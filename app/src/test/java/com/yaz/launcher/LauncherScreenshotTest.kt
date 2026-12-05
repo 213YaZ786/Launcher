@@ -414,6 +414,49 @@ class LauncherScreenshotTest {
         Wallpaper { HomeContent(Fixtures.noRecents, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
     }
 
+    // Recents losing an app (point 15): its cells on the Apps panel's item motion, the removed icon fading out, the later ones and the block sliding
+    // to their place. A filmstrip as the reveal's below: the test clock stopped, the second of the nine recents taken out of the list as
+    // removeFromRecents has the model do, a frame at each instant after, phone size, by day: recents_remove_light.png, and the frame at 96 ms,
+    // mid-slide, recents_remove_detail_light.png. The 0 ms frame is the list before (the change waits for the clock's next frame). Drawn in
+    // captureForDevice's frame, through HomeContent.
+    // Ported from StartRevealDraftScreenshotTest of
+    // https://github.com/213YaZ786/Frontr/blob/main/app/src/test/java/com/frontr/app/screenshot/StartRevealDraftScreenshotTest.kt#StartRevealDraftScreenshotTest
+    private val removalTimes = listOf(0, 16, 48, 96, 160, 320, 640)
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test
+    fun recentsRemoval() {
+        RuntimeEnvironment.setQualifiers(devices.first().second)
+        var state by mutableStateOf(Fixtures.full)
+        compose.mainClock.autoAdvance = false
+        compose.activity.setContent {
+            CompositionLocalProvider(LocalInspectionMode provides true) {
+                AppTheme(darkTheme = false, dynamicColor = false) {
+                    val look = rememberGlassLook(MaterialTheme.colorScheme, true, quiet = true)
+                    CompositionLocalProvider(LocalGlass provides look, LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                        Box(Modifier.testTag("stage").fillMaxSize().background(MaterialTheme.colorScheme.background).clipToBounds()) {
+                            Wallpaper { HomeContent(state, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+        state = state.copy(recents = state.recents - state.recents[1])
+        val frames = mutableListOf<Bitmap>()
+        var elapsed = 0
+        removalTimes.forEach { t ->
+            compose.mainClock.advanceTimeBy((t - elapsed).toLong())
+            elapsed = t
+            frames += compose.onNodeWithTag("stage").captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)
+        }
+        compose.mainClock.autoAdvance = true
+        sheet(false, frames, removalTimes, "recents_remove")
+        frames[removalTimes.indexOf(96)].captureRoboImage("src/test/screenshots/recents_remove_detail_light.png", roborazziOptions = roborazziOptions)
+    }
+
     // ---- The panels' header (PanelHeader, laid out as SystemUI's ExpandedShadeHeader), drawn through the home's own root over the open Apps
     // panel, with what the system tells it set through Robolectric's shadows (ShadowBatteryManager, ShadowPowerManager, ShadowAlarmManager,
     // ShadowAudioManager, ShadowTelecomManager, ShadowTelephony.ShadowSms), as a phone would give it: the battery's sticky ACTION_BATTERY_CHANGED,
@@ -962,9 +1005,9 @@ class LauncherScreenshotTest {
         return frames
     }
 
-    // The frames joined, the ms under each.
+    // The frames joined, the ms under each: the reveal's [times] and name by default, Recents' removal's too.
     @OptIn(ExperimentalRoborazziApi::class)
-    private fun sheet(night: Boolean, frames: List<Bitmap>) {
+    private fun sheet(night: Boolean, frames: List<Bitmap>, times: List<Int> = this.times, name: String = "start_reveal") {
         val scale = 0.6f
         val w = (frames[0].width * scale).toInt()
         val h = (frames[0].height * scale).toInt()
@@ -981,7 +1024,7 @@ class LauncherScreenshotTest {
             canvas.drawText("${times[i]} ms", left + 4f, gap + h + 28f, text)
         }
         sheet.captureRoboImage(
-            "src/test/screenshots/start_reveal_${if (night) "dark" else "light"}.png",
+            "src/test/screenshots/${name}_${if (night) "dark" else "light"}.png",
             roborazziOptions = roborazziOptions
         )
     }

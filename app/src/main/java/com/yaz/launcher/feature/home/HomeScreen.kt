@@ -119,6 +119,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yaz.launcher.R
@@ -155,6 +156,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import org.koin.compose.koinInject
 
 // ActivityAllAppsContainerView.AdapterHolder.MAIN and WORK, the tab Launcher.onNewIntent asks showAllAppsWithSelectedTabFromIntent for: the
@@ -603,6 +606,12 @@ fun HomeContent(
         // the header to the navigation bar's margin, as the Pixel Launcher's drawer fills the screen, and the screen's width.
         val sideWidth = (maxWidth - margin).coerceAtMost(420.dp)
         val sideTravel = with(density) { sideWidth.toPx() }
+        // One icon size for the screen, DeviceProfile.updateAllAppsIconSize's allAppsIconSizePx (below): the side Apps panel's, its pane less
+        // setInsets' margins, whichever panels the layout has; the side and bottom Apps panels and Recents all take it.
+        val allAppsInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+        val allAppsIconSizePx = with(density) {
+            updateAllAppsIconSize(sideWidth.roundToPx(), allAppsInsets.getLeft(density, direction), allAppsInsets.getRight(density, direction))
+        }
         val appsHeight = (maxHeight - top - bottom).coerceAtLeast(0.dp)
         // ActivityAllAppsContainerView.setInsets: the container takes no bottom padding (setPadding(left, top, right, 0)) and reaches the screen's
         // bottom; the window's bottom inset is the list's own padding (applyAdapterSideAndBottomPaddings, done in AppsPanel). So the bottom Apps
@@ -775,6 +784,7 @@ fun HomeContent(
             if (hasLeft) {
                 SidePanel(
                     layout.left, Panel.LEFT, state, pinned, panelActions, seen, appsGrid, sideWidth, top, bottom,
+                    allAppsIconSizePx = allAppsIconSizePx,
                     direction = direction,
                     progress = leftProgress, travelX = { -sideTravel + side.offsetOrZero() },
                     close = remember(side, flingVelocity, sideSuccess) { side.closeWithScroll(Side.LEFT, flingVelocity, sideSuccess) { gridAtStart } },
@@ -785,6 +795,7 @@ fun HomeContent(
             if (hasRight) {
                 SidePanel(
                     layout.right, Panel.RIGHT, state, pinned, panelActions, seen, appsGrid, sideWidth, top, bottom,
+                    allAppsIconSizePx = allAppsIconSizePx,
                     direction = direction,
                     progress = rightProgress, travelX = { sideTravel + side.offsetOrZero() },
                     close = remember(side, flingVelocity, sideSuccess) { side.closeWithScroll(Side.RIGHT, flingVelocity, sideSuccess) { gridAtStart } },
@@ -800,6 +811,7 @@ fun HomeContent(
                     state,
                     panelActions,
                     seen,
+                    allAppsIconSizePx,
                     progress = bottomProgress,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -811,7 +823,7 @@ fun HomeContent(
                 )
                 // Apps at the bottom is screen wide and as high as the screen under the header, its travel the same.
                 PanelKind.APPS -> AppsPanel(
-                    state, pinned, panelActions, seen, bottomGrid,
+                    state, pinned, panelActions, seen, bottomGrid, allAppsIconSizePx,
                     edge = Panel.BOTTOM,
                     progress = bottomProgress,
                     close = remember(sheet, flingVelocity, sheetSuccess) { sheet.closeWithScrollDown(flingVelocity, sheetSuccess) { bottomGridAtTop } },
@@ -877,6 +889,8 @@ private fun BoxScope.SidePanel(
     width: Dp,
     top: Dp,
     bottom: Dp,
+    /** The screen's one icon size in px, HomeContent's updateAllAppsIconSize. */
+    allAppsIconSizePx: Int,
     /** The real direction of the screen, given back to the panel's content inside the left to right frame. */
     direction: LayoutDirection,
     progress: () -> Float,
@@ -891,7 +905,7 @@ private fun BoxScope.SidePanel(
     CompositionLocalProvider(LocalLayoutDirection provides direction) {
     when (kind) {
         PanelKind.APPS -> AppsPanel(
-            state, pinned, actions, seen, grid,
+            state, pinned, actions, seen, grid, allAppsIconSizePx,
             edge = edge,
             progress = progress,
             modifier = Modifier
@@ -905,7 +919,7 @@ private fun BoxScope.SidePanel(
             workScroll = workScroll
         )
         PanelKind.RECENTS -> RecentsPanel(
-            state, actions, seen,
+            state, actions, seen, allAppsIconSizePx,
             progress = progress,
             modifier = Modifier
                 .align(if (left) Alignment.TopStart else Alignment.TopEnd)
@@ -933,6 +947,45 @@ private class HeaderShiftRange {
     fun setShiftRange(shiftRange: Int) {
         mShiftRange = shiftRange
     }
+}
+
+/**
+ * DeviceProfile.updateAllAppsIconSize, its fixed grid (mIsScalableGrid false): one size for every icon of all apps, allAppsIconSizePx =
+ * Math.max(1, pxFromDp(invIconSizeDp, mMetrics, scale)), set once per device profile; BubbleTextView takes it as defaultIconSize for
+ * DISPLAY_ALL_APPS and DISPLAY_PREDICTION_ROW alike. Here invIconSizeDp is the side Apps panel's icon as AppsPanel had it: the pane ([widthPx])
+ * less setInsets' left and right margins ([insetsLeft], [insetsRight], AppsPanel.kt's setInsets), shared by its [numShownAllAppsColumns]
+ * (AppsPanel's COLUMNS), 60 % of a column, 44 to 72 dp. HomeContent computes it once from the side panel's width, whichever panels the layout
+ * has, and gives it to the side and bottom Apps panels and to Recents.
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Trebuchet/lineage-22.2/src/com/android/launcher3/DeviceProfile.java#updateAllAppsIconSize
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Trebuchet/lineage-22.2/src/com/android/launcher3/BubbleTextView.java#L268-L274
+ * not ported: allAppsBorderSpacePx (the cells have no space between them: CELL_SIDE pads each cell inside)
+ * not ported: allAppsCellHeightPx and cellContentHeight (each panel measures its row on its names, rememberLabelHeight)
+ * not ported: allAppsIconTextSizePx and pxFromSp (the names are cellLabel, Material's bodyMedium, sized by CellLabel's own auto size)
+ * not ported: allAppsIconDrawablePaddingPx and getNormalizedIconDrawablePadding (the gap under the icon is LABEL_GAP)
+ * not ported: inv's allAppsIconSize, allAppsIconTextSize, allAppsCellSize and allAppsBorderSpaces with mTypeIndex (the scalable grid's tables per
+ * device type: the size here follows the side pane's width, not a table)
+ * not ported: scale (Settings' Text size scales the names only; the icon keeps its size)
+ * not ported: extraWidthRequired and numBorders (a border space given back to a cell too narrow: there is none to give)
+ */
+internal fun Density.updateAllAppsIconSize(widthPx: Int, insetsLeft: Int, insetsRight: Int, numShownAllAppsColumns: Int = COLUMNS): Int {
+    // setInsets: mlp.leftMargin = insets.left; mlp.rightMargin = insets.right.
+    val availableWidthPx = widthPx - insetsLeft - insetsRight
+    val cellWidth = availableWidthPx.toDp() / numShownAllAppsColumns
+    val invIconSizeDp = (cellWidth * 0.6f).coerceIn(44.dp, 72.dp)
+    return max(1, invIconSizeDp.roundToPx())
+}
+
+/**
+ * updateAllAppsIconSize where a cell no longer fits the icon (its scalable grid's last case, allAppsBorderSpacePx.x already 0 here):
+ * allAppsIconSizePx = Math.min(allAppsIconSizePx, allAppsCellWidthPx). A panel's allAppsCellWidthPx is its column less CELL_SIDE on each side,
+ * the room the cell's padding leaves the icon: the side Apps panel's always fits it, a narrow column of Recents or of the bottom panel may not.
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Trebuchet/lineage-22.2/src/com/android/launcher3/DeviceProfile.java#updateAllAppsIconSize
+ */
+internal fun allAppsIconSizeInCell(allAppsIconSizePx: Int, allAppsCellWidthPx: Int): Int {
+    if (allAppsCellWidthPx < allAppsIconSizePx) {
+        return min(allAppsIconSizePx, allAppsCellWidthPx)
+    }
+    return allAppsIconSizePx
 }
 
 /** The name of a panel, the description of its edge tab. */

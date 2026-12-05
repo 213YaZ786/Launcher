@@ -1,6 +1,8 @@
 package com.yaz.launcher.feature.home
 
 // The Recents panel, up from the bottom: the apps by last use, newest first, icons with labels wrapping in rows.
+// - The icons are the screen's one size (HomeContent's updateAllAppsIconSize) and move as the Apps panel's cells (animateAlphaOfIcons on a lazy
+//   grid that does not scroll): an icon that leaves fades out, the others and the block slide into place.
 // - The list is the model's (Taskbar's recents from UsageStatsManager, https://github.com/farmerbb/Taskbar/blob/master/app/src/main/java/com/farmerbb/taskbar/ui/TaskbarController.java).
 // - An icon swiped up leaves the list: iOS 4's recents bar closed an app's icon with a gesture, and Compose's anchored draggable
 //   (https://developer.android.com/develop/ui/compose/touch-input/pointer-input/drag-swipe-fling, "Anchored draggable") gives each icon
@@ -13,17 +15,22 @@ import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.DraggableAnchors
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,6 +76,8 @@ fun RecentsPanel(
     state: LauncherState,
     actions: HomeActions,
     seen: MutableSet<String>,
+    /** The screen's one icon size in px, HomeContent's updateAllAppsIconSize (BubbleTextView's DISPLAY_PREDICTION_ROW takes allAppsIconSizePx too). */
+    allAppsIconSizePx: Int,
     modifier: Modifier = Modifier,
     progress: () -> Float = { 1f }
 ) {
@@ -111,7 +120,9 @@ fun RecentsPanel(
                     }
                     val cell = maxOf(84.dp, with(density) { (wordPx + CELL_SIDE.roundToPx() * 2).toDp() })
                     val columns = ((maxWidth - SIDE * 2) / cell).toInt().coerceIn(3, 6)
-                    val iconSize = ((maxWidth - SIDE * 2) / columns * 0.6f).coerceIn(44.dp, 64.dp)
+                    // The screen's one icon size (DeviceProfile.updateAllAppsIconSize's allAppsIconSizePx), the cell's width where a column is narrower
+                    // (allAppsIconSizeInCell): the column less CELL_SIDE on each side, in pixels as the cell's padding rounds them.
+                    val iconSize = with(density) { allAppsIconSizeInCell(allAppsIconSizePx, ((maxWidth - SIDE * 2) / columns).roundToPx() - CELL_SIDE.roundToPx() * 2).toDp() }
                     // The room of the tallest name in the label's own style (AppsPanel.kt's cellLabel and rememberLabelHeight), summed in pixels as
                     // the Apps panel sums its cells.
                     val labelHeight = rememberLabelHeight(labels, label, (maxWidth - SIDE * 2) / columns)
@@ -119,14 +130,25 @@ fun RecentsPanel(
                     // Rows are not scrolled: what does not fit on the page shows when a row above leaves.
                     val rows = ((maxHeight - TOP - BOTTOM) / rowHeight).toInt().coerceAtLeast(1)
                     val shown = state.recents.take(rows * columns)
-                    GridRows(
-                        shown,
-                        columns,
-                        rowHeight,
-                        Modifier.fillMaxWidth().padding(start = SIDE, end = SIDE, top = TOP, bottom = BOTTOM)
-                    ) { index, entry ->
-                        key(entry.listKey()) {
-                            RecentCell(entry, iconSize, actions, seen, index, Modifier.fillMaxWidth())
+                    // The cells on Compose's lazy grid, each keyed item with the Apps panel's item motion (AppsPanel.kt's animateAlphaOfIcons:
+                    // Modifier.animateItem, the fades on the theme's effects springs, the placement on its spatial one), so a removed icon fades
+                    // out and the later ones slide to their place. The grid never scrolls (userScrollEnabled false, the rows that fit as before)
+                    // and centres its rows inside the same paddings (verticalArrangement Center), so the block slides to its new centre when a
+                    // row empties. Each slot is at least rowHeight high, its cell at the top in the middle, as the rows before laid them.
+                    // https://developer.android.com/develop/ui/compose/lists#item-animations
+                    // https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/lazy/layout/LazyLayoutItemAnimator.kt#startPlacementAnimationsIfNeeded
+                    // (any change of an item's offset is animated, the arrangement's included)
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = SIDE, end = SIDE, top = TOP, bottom = BOTTOM),
+                        verticalArrangement = Arrangement.Center,
+                        userScrollEnabled = false
+                    ) {
+                        itemsIndexed(shown, key = { _, entry -> entry.listKey() }) { index, entry ->
+                            Box(animateAlphaOfIcons().fillMaxWidth().heightIn(min = rowHeight), contentAlignment = Alignment.TopCenter) {
+                                RecentCell(entry, iconSize, actions, seen, index, Modifier.fillMaxWidth())
+                            }
                         }
                     }
                 }

@@ -2,7 +2,7 @@ package com.yaz.launcher.feature.home
 
 // The apps panel, in from the edge its swipe starts at (the right by default). Trebuchet's drawer is a grid of icons with the label under each, in a fixed number of columns
 // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/allapps/AllAppsGridAdapter.java and
-// DeviceProfile.numShownAllAppsColumns): the same here with three columns, one icon size taken from the column's width, and one continuous
+// DeviceProfile.numShownAllAppsColumns): the same here with three columns, the screen's one icon size (HomeContent's updateAllAppsIconSize), and one continuous
 // scroll sideways, no pages, as the Pixel Launcher's drawer and iOS's App Library scroll: Compose's LazyHorizontalGrid, the official
 // lists recipe (https://developer.android.com/develop/ui/compose/lists, "Lazy grids"), with as many rows as fit the height and a column a
 // third of the pane wide, so the next column starts at the right edge. The order is the model's (most used of the last 7 days, then A to Z).
@@ -115,7 +115,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.ceil
 import kotlin.math.floor
 
-private const val COLUMNS = 3
+// The side panel's columns, DeviceProfile's numShownAllAppsColumns; HomeContent's updateAllAppsIconSize sizes the screen's icons on them.
+internal const val COLUMNS = 3
 
 // animateAlphaOfIcons: the alpha of the private items goes 0 to 1 when expanding and 1 to 0 when collapsing, after which the collapse
 // (animateCollapseAnimation) takes the items out of the list and the cells after them slide into the place.
@@ -124,8 +125,9 @@ private const val COLUMNS = 3
 // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/allapps/PrivateProfileManager.java#animateAlphaOfIcons).
 // The timing is the theme's (Material 3 Expressive's motion scheme): the fades on its effects springs, the slide of the cells on its spatial one,
 // in place of PrivateProfileManager's 400 ms linear tweens. not ported: APP_OPACITY_DELAY (a spring has no delay; the fade starts with the expansion).
+// Recents' cells take the same motion (RecentsPanel.kt), so an app leaving either panel goes the same way.
 @Composable
-private fun LazyGridItemScope.animateAlphaOfIcons(): Modifier = Modifier.animateItem(
+internal fun LazyGridItemScope.animateAlphaOfIcons(): Modifier = Modifier.animateItem(
     fadeInSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
     fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
     placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
@@ -150,6 +152,8 @@ fun AppsPanel(
     actions: HomeActions,
     seen: MutableSet<String>,
     grid: LazyGridState,
+    /** The screen's one icon size in px, HomeContent's updateAllAppsIconSize. */
+    allAppsIconSizePx: Int,
     modifier: Modifier = Modifier,
     edge: Panel = Panel.RIGHT,
     progress: () -> Float = { 1f },
@@ -170,8 +174,9 @@ fun AppsPanel(
             // A column is a third of the pane on a side: three show, the fourth starts at the edge once scrolled. At the bottom, as many as fit.
             val columns = if (edge == Panel.BOTTOM) (maxWidth / BOTTOM_COLUMN).toInt().coerceIn(COLUMNS, 10) else COLUMNS
             val columnWidth = maxWidth / columns
-            // One icon size, relative to the column.
-            val iconSize = (columnWidth * 0.6f).coerceIn(44.dp, 72.dp)
+            // One icon size for the screen, HomeContent's (DeviceProfile.updateAllAppsIconSize's allAppsIconSizePx), the cell's width where a
+            // cell is narrower (allAppsIconSizeInCell): the cell is the column less CELL_SIDE on each side, in pixels as its padding rounds them.
+            val iconSize = with(density) { allAppsIconSizeInCell(allAppsIconSizePx, columnWidth.roundToPx() - CELL_SIDE.roundToPx() * 2).toDp() }
             // A slot holds the icon and the label's two lines, the room of the tallest name drawn (rememberLabelHeight), the parts summed in
             // pixels as the cell's paddings and the icon's size round them, so the label is given all of that room.
             val profileTitles = if (state.profiles.any { it.kind == ProfileKind.WORK || it.kind == ProfileKind.PRIVATE }) listOf(
