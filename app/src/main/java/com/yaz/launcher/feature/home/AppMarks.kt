@@ -1,13 +1,12 @@
 package com.yaz.launcher.feature.home
 
-// The marks drawn over an app icon, read from [LocalAppMarks] (fed by HomeScreen from the model).
-// - The notification dot: a filled circle on the shape's edge at the top end of the icon, after Launcher3's DotRenderer (position, size, kept inside the icon).
-//   Launcher3 colours it with the theme attribute notificationDotColor (BubbleTextView.applyDotState), not with the icon's colour: here the theme's primary.
-//   Difference: a thin ring of the surface colour instead of the soft shadow, so it reads on any icon. No count.
-// - The update mark: a small badge at the bottom start (the profile's badge is at the bottom end), red as Store's warning on its updates
-//   (YAZ/Store at HEAD, feature/home/HomeUpdates.kt, colorScheme.error).
-import android.graphics.Color as NativeColor
-import android.graphics.Paint as NativePaint
+// The marks drawn over an app icon, read from [LocalAppMarks] (fed by HomeScreen from the model). Both are drawn as Launcher3's DotRenderer draws
+// its dot (position on the shape's edge, size, kept inside the icon), each on one of the two sides DotRenderer keeps, so both can show on one icon.
+// - The notification dot: DotRenderer's right dot, at the top end of the icon. Launcher3 colours it with the theme attribute notificationDotColor
+//   (BubbleTextView.applyDotState), not with the icon's colour: here the theme's primary.
+// - The update mark: Material 3's Badge without content (BadgeDefaults.containerColor, the scheme's error, as Store marks its updates) on
+//   DotRenderer's left dot, at the top start of the icon.
+// Difference: a thin ring of the surface colour instead of DotRenderer's soft shadow, so either mark reads on any icon, a red one too. No count.
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Easing
@@ -15,23 +14,20 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.drawscope.scale
 import kotlin.math.cos
-import androidx.compose.foundation.layout.Box
+import kotlin.math.max
+import kotlin.math.min
 import androidx.compose.foundation.layout.size
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.material3.Icon
+import androidx.compose.material3.BadgeDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.Canvas
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -50,7 +46,6 @@ import com.yaz.launcher.R
 import com.yaz.launcher.data.apps.AppEntry
 import com.yaz.launcher.data.apps.ProfileKind
 import com.yaz.launcher.data.notify.DotKey
-import com.yaz.launcher.ui.icon.AppIcons
 
 /** What the icons carry: the apps with a notification dot, and the packages with an update waiting in Store. */
 data class AppMarks(val dots: Set<DotKey> = emptySet(), val updates: Set<String> = emptySet()) {
@@ -91,29 +86,80 @@ fun applyDotState(isDotted: Boolean): Animatable<Float, AnimationVector1D> {
 private const val DOT_SIZE = 0.228f
 
 /**
- * DotRenderer.draw: the dot centred on the point of the shape nearest its top end corner ([dotPosition]), moved inward when it would leave the
- * icon's bounds (the offsetX and offsetY clamps against the canvas bounds), then the circle. The ring under it is the surface colour.
+ * The notification dot: DotRenderer's right dot (mRightDotPosition, params.leftAlign false), at the top end of the icon, mirrored to the top left
+ * in a right to left layout, in the theme's primary. [dotScale] is BubbleTextView's mDotParams.scale ([applyDotState]).
  */
 @Composable
 fun NotificationDot(shape: Shape, size: Dp, modifier: Modifier = Modifier, dotScale: () -> Float = { 1f }) {
+    val leftAlign = LocalLayoutDirection.current == LayoutDirection.Rtl
+    DotMark(shape, size, leftAlign, MaterialTheme.colorScheme.primary, stringResource(R.string.notification_dot), modifier, dotScale)
+}
+
+/**
+ * The mark of an update waiting in Store: Material 3's Badge with no content, the small badge, its container in BadgeDefaults.containerColor
+ * (BadgeTokens.Color, the scheme's error) on BadgeTokens.Shape (a full circle), no glyph and no shadow
+ * (https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Badge.kt#Badge),
+ * drawn as the launcher draws its dot ([DotMark]): DotRenderer's left dot, the side the notification dot leaves free, at the top start of the
+ * icon, mirrored to the top right in a right to left layout (Trebuchet's BubbleView takes the same left dot by mDrawParams.leftAlign). Its
+ * description is read with the cell's.
+ * not ported: Badge's own layout (its Row at BadgeTokens.Size: the mark takes DotRenderer's SIZE_PERCENTAGE and ring so that both marks match;
+ * BadgedBox's place is DotRenderer's left dot), its content, contentColor, LargeSize, LargeShape, BadgeWithContentHorizontalPadding and
+ * ProvideContentColorTextStyle (the mark carries no number).
+ */
+@Composable
+fun UpdateMark(shape: Shape, size: Dp, modifier: Modifier = Modifier) {
+    val leftAlign = LocalLayoutDirection.current != LayoutDirection.Rtl
+    DotMark(shape, size, leftAlign, BadgeDefaults.containerColor, stringResource(R.string.update_waiting), modifier)
+}
+
+/**
+ * DotRenderer.draw: the dot centred on the point of the shape nearest the top corner of its side (params.leftAlign ? mLeftDotPosition :
+ * mRightDotPosition, [leftDotPosition] and [rightDotPosition]), moved inward when it would leave the icon's bounds (the offsetX and offsetY clamps
+ * against the canvas bounds, the box of the icon here), scaled by params.scale about its centre, then the circle in params.dotColor. The icon is
+ * the whole canvas, so iconBounds.left + iconBounds.width() * dotPosition[0] is the point itself, in pixels.
+ * (https://raw.githubusercontent.com/LineageOS/android_frameworks_libs_systemui/lineage-22.2/iconloaderlib/src/com/android/launcher3/icons/DotRenderer.java#draw)
+ * not ported: draw's shadow bitmap (mBackgroundWithShadow, ShadowGenerator's pill: a ring of the surface colour under the dot instead, its
+ * 1.5 dp taking the shadow's place in mBitmapOffset) and DrawParams' appColor (no predicted apps).
+ */
+@Composable
+private fun DotMark(
+    shape: Shape,
+    size: Dp,
+    leftAlign: Boolean,
+    dotColor: Color,
+    description: String,
+    modifier: Modifier,
+    dotScale: () -> Float = { 1f }
+) {
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
-    val px = with(density) { size.toPx() }
-    val rtl = layoutDirection == LayoutDirection.Rtl
-    val centre = remember(shape, px, rtl) { dotPosition(shapePath(shape, px, layoutDirection, density), px, if (rtl) -1f else 1f) }
-    val dotColor = MaterialTheme.colorScheme.primary
+    val pathSize = with(density) { size.toPx() }
+    // DotRenderer's constructor finds both points once on the icon's shape; here when the shape, the size or the side changes.
+    val dotPosition = remember(shape, pathSize, layoutDirection, leftAlign) {
+        val iconShapePath = shapePath(shape, pathSize, layoutDirection, density)
+        if (leftAlign) leftDotPosition(iconShapePath, pathSize) else rightDotPosition(iconShapePath, pathSize)
+    }
     val ringColor = MaterialTheme.colorScheme.surface
-    val description = stringResource(R.string.notification_dot)
     Canvas(modifier.size(size).semantics { contentDescription = description }) {
-        val radius = (DOT_SIZE * this.size.width / 2f).coerceAtLeast(1f)
-        val ring = 1.5.dp.toPx()
-        val outer = radius + ring
-        val x = if (rtl) maxOf(centre.x, outer) else minOf(centre.x, this.size.width - outer)
-        val y = maxOf(centre.y, outer)
-        // DotRenderer.draw scales the canvas by the dot's scale about the dot's centre.
-        scale(dotScale(), Offset(x, y)) {
-            drawCircle(ringColor, outer, Offset(x, y))
-            drawCircle(dotColor, radius, Offset(x, y))
+        // mCircleRadius: SIZE_PERCENTAGE of the icon, one pixel at least (MIN_DOT_SIZE).
+        val circleRadius = (DOT_SIZE * this.size.width / 2f).coerceAtLeast(1f)
+        // mBitmapOffset: minus half of what is drawn under the dot, the ring here.
+        val bitmapOffset = -(circleRadius + 1.5.dp.toPx())
+        val dotCenterX = dotPosition.x
+        val dotCenterY = dotPosition.y
+        // Ensure dot fits entirely in canvas clip bounds.
+        val canvasBounds = Rect(Offset.Zero, this.size)
+        val offsetX = if (leftAlign) {
+            max(0f, canvasBounds.left - (dotCenterX + bitmapOffset))
+        } else {
+            min(0f, canvasBounds.right - (dotCenterX - bitmapOffset))
+        }
+        val offsetY = max(0f, canvasBounds.top - (dotCenterY + bitmapOffset))
+        // We draw the dot relative to its center.
+        val center = Offset(dotCenterX + offsetX, dotCenterY + offsetY)
+        scale(dotScale(), center) {
+            drawCircle(ringColor, -bitmapOffset, center)
+            drawCircle(dotColor, circleRadius, center)
         }
     }
 }
@@ -144,44 +190,12 @@ internal fun dotPosition(path: Path, size: Float, direction: Float): Offset {
 }
 
 /**
- * The mark of an update waiting in Store, at the bottom start, 36 % of the icon: Material 3's Badge look (androidx's Badge.kt,
- * containerColor = error, contentColor = onError, https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Badge.kt),
- * a full disc in the error colour with Material Symbols' arrow_upward in onError at 70 % of the disc, over the soft shadow of Launcher3's
- * DotRenderer (the key shadow and the ambient one of ShadowGenerator.Builder.drawShadow: blur a 24th of the disc, key offset a 16th, alphas 7 and 88,
- * https://github.com/LineageOS/android_frameworks_libs_systemui/blob/lineage-22.2/iconloaderlib/src/com/android/launcher3/icons/DotRenderer.java and
- * ShadowGenerator.java). The disc is 5/6 of the box so the shadow stays inside it. Its description is read with the cell's.
+ * DotRenderer's constructor keeps "the points on the path that are closest to the top left and right corners", mLeftDotPosition =
+ * getPathPoint(iconShapePath, pathSize, -1) and mRightDotPosition = getPathPoint(iconShapePath, pathSize, 1), given back by getLeftDotPosition
+ * and getRightDotPosition. Here in pixels of the icon drawn ([dotPosition]), not as parts of its size.
+ * (https://raw.githubusercontent.com/LineageOS/android_frameworks_libs_systemui/lineage-22.2/iconloaderlib/src/com/android/launcher3/icons/DotRenderer.java#getLeftDotPosition,
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_libs_systemui/lineage-22.2/iconloaderlib/src/com/android/launcher3/icons/DotRenderer.java#getRightDotPosition)
  */
-@Composable
-fun UpdateMark(size: Dp, modifier: Modifier = Modifier) {
-    val disc = MaterialTheme.colorScheme.error
-    val arrow = MaterialTheme.colorScheme.onError
-    val paint = remember { NativePaint(NativePaint.ANTI_ALIAS_FLAG or NativePaint.FILTER_BITMAP_FLAG) }
-    Box(
-        modifier
-            .size(size)
-            .drawBehind {
-                val diameter = this.size.minDimension * (5f / 6f)
-                val blur = diameter / 24f
-                val key = diameter / 16f
-                drawIntoCanvas { canvas ->
-                    paint.color = disc.toArgb()
-                    // Builder.drawShadow: the key shadow (below the disc), then the ambient one (all round), then the disc. Kept: it is the
-                    // icon badge's own shadow in Launcher3, which keeps the red disc apart from an icon of the same colour, not a pane of glass.
-                    paint.setShadowLayer(blur, 0f, key, NativeColor.argb(7, 0, 0, 0))
-                    canvas.nativeCanvas.drawCircle(center.x, center.y, diameter / 2f, paint)
-                    paint.setShadowLayer(blur, 0f, 0f, NativeColor.argb(88, 0, 0, 0))
-                    canvas.nativeCanvas.drawCircle(center.x, center.y, diameter / 2f, paint)
-                    paint.clearShadowLayer()
-                    canvas.nativeCanvas.drawCircle(center.x, center.y, diameter / 2f, paint)
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            AppIcons.ArrowUpward,
-            contentDescription = stringResource(R.string.update_waiting),
-            tint = arrow,
-            modifier = Modifier.size(size * (5f / 6f) * 0.7f)
-        )
-    }
-}
+internal fun leftDotPosition(path: Path, pathSize: Float): Offset = dotPosition(path, pathSize, -1f)
+
+internal fun rightDotPosition(path: Path, pathSize: Float): Offset = dotPosition(path, pathSize, 1f)

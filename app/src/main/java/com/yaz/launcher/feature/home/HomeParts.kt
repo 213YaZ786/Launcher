@@ -20,7 +20,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -66,7 +65,7 @@ val LocalIconStyle = compositionLocalOf { IconStyle() }
  * (https://github.com/LineageOS/android_frameworks_libs_systemui/blob/lineage-22.2/iconloaderlib/src/com/android/launcher3/icons/mono/ThemedIconDrawable.kt,
  * SRC_IN colour filters on the mono bitmap and the background); the Material You roles stand for the two fixed colours. An icon without
  * a monochrome layer is made one by MonochromeIconFactory ([renderMonochrome]). The profile's badge is drawn last, over the whole icon.
- * Over the pane, [LocalAppMarks] adds the notification dot (top end) and the mark of an update waiting in Store (bottom start), see AppMarks.kt.
+ * Over the pane, [LocalAppMarks] adds the notification dot (top end) and the mark of an update waiting in Store (top start), see AppMarks.kt.
  */
 @Composable
 fun AppIcon(entry: AppEntry, size: Dp, modifier: Modifier = Modifier) {
@@ -91,7 +90,7 @@ fun AppIcon(entry: AppEntry, size: Dp, modifier: Modifier = Modifier) {
     val picture = IconCache.get(key) ?: held
     val badge = remember(entry.icon) { entry.icon.badge?.asImageBitmap() }
     val marks = LocalAppMarks.current
-    // The marks sit over the pane: the notification dot on the shape's edge, the update mark at the bottom start.
+    // The marks sit over the pane, both on the shape's edge: the notification dot at the top end, the update mark at the top start.
     Box(modifier.size(size)) {
         // The pane alone: the picture is drawn over it, not inside it, because the pane's surface clips its content to the shape with a
         // hard edge, which would cut the anti-aliased one again.
@@ -102,7 +101,8 @@ fun AppIcon(entry: AppEntry, size: Dp, modifier: Modifier = Modifier) {
             Image(ready, contentDescription = null, modifier = Modifier.size(size), colorFilter = if (entry.isDisabled()) DisabledColorFilter else null)
             if (badge != null) Image(badge, contentDescription = null, modifier = Modifier.size(size))
         }
-        if (marks.update(entry)) UpdateMark(size * 0.36f, Modifier.align(Alignment.BottomStart))
+        // The update mark over the whole icon as the dot below, on DotRenderer's other side (top start); both can show together.
+        if (marks.update(entry)) UpdateMark(shape, size)
         // BubbleTextView.applyDotState / animateDotScale (AppMarks.kt): the dot grows in or out; it stays composed while its scale is above 0.
         val isDotted = marks.dot(entry)
         val mDotParams = applyDotState(isDotted)

@@ -79,14 +79,9 @@ object AppIcons {
     /** The guide, shown again. */
     val AutoAwesome: ImageVector by lazy { build("AutoAwesome", "M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z") }
 
-    // The icons of the update mark and the panel header: Material Symbols, Rounded, filled, weight 400 (Apache-2.0,
+    // The icons of the panel header: Material Symbols, Rounded, filled, weight 400 (Apache-2.0,
     // https://github.com/google/material-design-icons/tree/master/symbols/android, as the @material-symbols/svg-400 package ships them),
     // drawn on the symbols' own 960 grid (viewBox "0 -960 960 960").
-
-    /** The arrow of the update mark. Material Symbols arrow_upward. */
-    val ArrowUpward: ImageVector by lazy {
-        symbol("ArrowUpward", "M450-686 223-459q-9 9-21 9t-21-9q-9-9-9-21t9-21l278-278q5-5 10-7t11-2q6 0 11 2t10 7l278 278q9 9 9 21t-9 21q-9 9-21 9t-21-9L510-686v496q0 13-8.5 21.5T480-160q-13 0-21.5-8.5T450-190v-496Z")
-    }
 
     /** The next alarm. Material Symbols alarm. */
     val Alarm: ImageVector by lazy {

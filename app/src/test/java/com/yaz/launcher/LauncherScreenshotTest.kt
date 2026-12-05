@@ -98,6 +98,7 @@ import com.yaz.launcher.data.settings.SettingsStore
 import com.yaz.launcher.data.settings.ThemeMode
 import com.yaz.launcher.di.appModule
 import com.yaz.launcher.feature.hidden.HiddenAppsContent
+import com.yaz.launcher.feature.home.AppMarks
 import com.yaz.launcher.feature.home.Fixtures
 import com.yaz.launcher.feature.home.HomeActions
 import com.yaz.launcher.feature.home.HomeContent
@@ -430,6 +431,31 @@ class LauncherScreenshotTest {
     @Test
     fun appsPanelNames() = captureMultiDevice("apps_panel_names") {
         HomeContent(edgeNames, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT)
+    }
+
+    // The marks over the icons (point 18): an update waiting in Store alone on Calculator and on Camera (a red icon, the badge's own colour), the
+    // notification dot alone on Calendar, both on Clock and on Keyboard (red). Fed to HomeContent as HomeScreen feeds it from the model.
+    private fun appsNamed(vararg labels: String) = Fixtures.apps.filter { it.label in labels }
+
+    private val markedApps = AppMarks(
+        dots = appsNamed("Calendar", "Clock", "Keyboard").map { DotKey(it.packageName, it.user) }.toSet(),
+        updates = appsNamed("Calculator", "Camera", "Clock", "Keyboard").map { it.packageName }.toSet()
+    )
+
+    // The phone by day and by night, then right to left (Arabic), where the update mark takes the top right and the dot the top left. Each
+    // picture by captureForDevice, as captureMultiDevice takes its phone and its rtl variant, from
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
+    @Test
+    fun appsPanelMarks() {
+        val (deviceName, qualifiers) = devices.first()
+        val body: @Composable () -> Unit = {
+            HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT, marks = markedApps)
+        }
+        listOf(false, true).forEach { darkMode ->
+            val path = "src/test/screenshots/apps_panel_marks_${deviceName}_${if (darkMode) "dark" else "light"}.png"
+            captureForDevice(qualifiers, path, darkMode, false, false, false, Host.MAIN, {}, body)
+        }
+        captureForDevice("ar-ldrtl-$qualifiers", "src/test/screenshots/apps_panel_marks_rtl_${deviceName}_light.png", false, false, false, false, Host.MAIN, {}, body)
     }
 
     // The work profile running and the private space locked, then the work profile paused and the private space unlocked.
