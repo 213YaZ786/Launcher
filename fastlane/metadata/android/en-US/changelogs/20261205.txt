@@ -1,0 +1,2 @@
+Fixes
+Panels, menus and Settings move on Material 3 Expressive's motion.
