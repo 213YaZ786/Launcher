@@ -142,6 +142,7 @@ import com.yaz.launcher.ui.component.Haptics
 import com.yaz.launcher.ui.component.PillItem
 import com.yaz.launcher.ui.component.PillMenu
 import com.yaz.launcher.ui.component.PillMotion
+import com.yaz.launcher.ui.component.PillPlacement
 import com.yaz.launcher.ui.component.ShadeInterpolation
 import com.yaz.launcher.ui.component.navigationBarBottom
 import com.yaz.launcher.ui.component.rememberPillMenu
@@ -508,7 +509,10 @@ fun HomeContent(
     val dim = if (blurOn) chosen else maxOf(chosen, MIN_SCRIM_STRENGTH)
     val scrim = MaterialTheme.colorScheme.surfaceDim
 
-    // The menu of a long press on the wallpaper: Wallpaper and Settings, as Trebuchet's OptionsPopupView.getOptions lists them.
+    // The menu of a long press on the wallpaper: Wallpaper and Settings, as Trebuchet's OptionsPopupView.getOptions lists them, opened about the
+    // touch as Launcher.showDefaultOptions(x, y) shows it: OptionsPopupView.show(this, getPopupTarget(x, y), getOptions(this), false), the
+    // options beside the touch's square, no arrow (the kit's PillMenu placed beside, its target the press).
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Trebuchet/lineage-22.2/src/com/android/launcher3/views/OptionsPopupView.java#show
     val wallpaperMenu = rememberPillMenu()
     // Launcher.showAllAppsWithSelectedTabFromIntent(alreadyOnHome, tab), called by onNewIntent for ACTION_ALL_APPS (showAllAppsFromIntent, tab
     // MAIN) and ACTION_SHOW_WORK_APPS (tab WORK): AbstractFloatingView.closeAllOpenViews(this), getStateManager().goToState(ALL_APPS, alreadyOnHome),
@@ -711,7 +715,7 @@ fun HomeContent(
                                     insets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
                                     edgeMarginPx = with(density) { 10.77.dp.toPx() },
                                     direction = direction,
-                                    showDefaultOptions = { wallpaperMenu.open() },
+                                    showDefaultOptions = { x, y -> wallpaperMenu.open(x, y) },
                                     onWallpaperTap = { position, secondary ->
                                         val position0 = IntArray(2).also { rootView.getLocationOnScreen(it) }
                                         runCatching {
@@ -724,14 +728,15 @@ fun HomeContent(
                                     }
                                 )
                                 // The node's actions only while no panel is open (AccessibilityActionsView is important for accessibility in NORMAL only).
+                                // A long press with no touch opens the options about the middle, as KeyboardShortcutsDelegate's showDefaultOptions(-1, -1).
                                 .semantics {
-                                    onLongClick(label = homeOptions) { wallpaperMenu.open(); true }
+                                    onLongClick(label = homeOptions) { wallpaperMenu.open(-1f, -1f); true }
                                     customActions = createAccessibilityNodeInfo(allApps, wallpaperItems)
                                 }
                         }
                     )
             ) {
-                CompositionLocalProvider(LocalLayoutDirection provides direction) { PillMenu(wallpaperMenu, wallpaperItems) }
+                CompositionLocalProvider(LocalLayoutDirection provides direction) { PillMenu(wallpaperMenu, wallpaperItems, placement = PillPlacement.BESIDE) }
             }
 
             // The header, over the scrim and under the panels, in place of the status bar: it shows as far as a panel is open, with the panels'
@@ -976,7 +981,7 @@ private fun Modifier.workspaceTouchListener(
     insets: WindowInsets,
     edgeMarginPx: Float,
     direction: LayoutDirection,
-    showDefaultOptions: () -> Unit,
+    showDefaultOptions: (Float, Float) -> Unit,
     onWallpaperTap: (Offset, Boolean) -> Unit
 ): Modifier = pointerInput(Unit) {
     // Use twice the touch slop as we are looking for long press which is more likely to cause movement.
@@ -993,7 +998,7 @@ private fun Modifier.workspaceTouchListener(
             if (mLongPressState == STATE_REQUESTED) {
                 if (canHandleLongPress()) {
                     mLongPressState = STATE_PENDING_PARENT_INFORM
-                    showDefaultOptions()
+                    showDefaultOptions(mTouchDownPoint.x, mTouchDownPoint.y)
                 } else {
                     cancelLongPress()
                 }

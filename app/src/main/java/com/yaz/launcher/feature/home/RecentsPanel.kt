@@ -47,6 +47,7 @@ import com.yaz.launcher.ui.component.ShadeInterpolation
 import com.yaz.launcher.ui.component.PillItem
 import com.yaz.launcher.ui.component.PillMenu
 import com.yaz.launcher.ui.component.PillMotion
+import com.yaz.launcher.ui.component.PillPlacement
 import com.yaz.launcher.ui.component.ReadableMinSize
 import com.yaz.launcher.ui.component.entrancePop
 import com.yaz.launcher.ui.component.lineBreakParts
@@ -193,13 +194,14 @@ private fun RecentCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, seen
                 .sinkClickable(label = description, onLongClick = menu::open, onClick = { actions.launchFrom(entry, launchSource.getActivityLaunchOptions()) })
                 .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
         ) {
-            AppIcon(entry, iconSize, launchSource.iconBounds)
+            AppIcon(entry, iconSize, launchSource.iconBounds.then(menu.iconBounds))
             // BubbleTextView.applyLabel / the label's two lines (android:maxLines="2"): AppsPanel's CellLabel, the same label as the Apps panel's cell, so a long name
             // never makes the row taller than rowHeight
             // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/BubbleTextView.java#applyLabel).
             CellLabel(entry.label)
         }
-        PillMenu(menu, items)
+        // A home screen's menu: beside the icon, which stays (Trebuchet's PopupContainerWithArrow); its rows are known before it opens.
+        PillMenu(menu, items, placement = PillPlacement.BESIDE)
     }
 }
 

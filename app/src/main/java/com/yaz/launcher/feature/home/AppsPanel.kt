@@ -99,6 +99,7 @@ import com.yaz.launcher.ui.component.ShadeInterpolation
 import com.yaz.launcher.ui.component.PillItem
 import com.yaz.launcher.ui.component.PillMenu
 import com.yaz.launcher.ui.component.PillMotion
+import com.yaz.launcher.ui.component.PillPlacement
 import com.yaz.launcher.ui.component.AutoSizeLineBreakParts
 import com.yaz.launcher.ui.component.ReadableMinSize
 import com.yaz.launcher.ui.component.lineBreakParts
@@ -108,6 +109,8 @@ import com.yaz.launcher.ui.component.rememberPillMenu
 import com.yaz.launcher.ui.component.sinkClickable
 import com.yaz.launcher.ui.component.softTopEdge
 import com.yaz.launcher.ui.icon.AppIcons
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -491,10 +494,10 @@ private fun PinnedCell(row: PinnedRow, iconSize: Dp, actions: HomeActions, seen:
                 .sinkClickable(row.pin.label, onLongClick = menu::open, onClick = { actions.launchPinned(row.pin, launchSource.getActivityLaunchOptions()) })
                 .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
         ) {
-            AppIcon(row.app, iconSize, launchSource.iconBounds)
+            AppIcon(row.app, iconSize, launchSource.iconBounds.then(menu.iconBounds))
             CellLabel(row.pin.label)
         }
-        PillMenu(menu, listOf(PillItem(AppIcons.Close, remove, PillMotion.DROP, danger = true) { actions.unpin(row.pin) }))
+        PillMenu(menu, listOf(PillItem(AppIcons.Close, remove, PillMotion.DROP, danger = true) { actions.unpin(row.pin) }), placement = PillPlacement.BESIDE)
     }
 }
 
@@ -658,8 +661,11 @@ private fun AppCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, seen: M
     val scope = rememberCoroutineScope()
     var shortcuts by remember { mutableStateOf(emptyList<ShortcutInfo>()) }
     // SecondaryDropTarget.getButtonType: Uninstall is offered only when it answers UNINSTALL (no user restriction, not the private space, not a
-    // system app, an uninstall target); asked with the shortcuts when the menu opens, off the main thread.
+    // system app, an uninstall target); asked with the shortcuts before the menu opens, off the main thread.
     var buttonType by remember { mutableIntStateOf(AppActions.INVALID) }
+    // The long press's fill, dropped when Home is pressed or the screen turns off before the menu opens (CloseOnHome's signals).
+    var populating by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(LocalHomeSignal.current, LocalScreenOffSignal.current) { populating?.cancel() }
     val deepShortcut = stringResource(R.string.action_deep_shortcut)
     val info = stringResource(R.string.menu_app_info)
     val uninstall = stringResource(R.string.menu_uninstall)
@@ -691,25 +697,31 @@ private fun AppCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, seen: M
                 .sinkClickable(
                     label = description,
                     onLongClick = {
-                        // PopupPopulator.createUpdateRunnable
-                        // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/popup/PopupPopulator.java#createUpdateRunnable):
-                        // the container opens at once with its fixed items, the runnable queries the shortcuts on the model's worker thread
-                        // (sorted and cut by sortAndFilterShortcuts inside the query) and posts them to the views on the UI handler when they
-                        // arrive; they sit at the head of the menu (a refusal or another home app gives none).
-                        shortcuts = emptyList()
-                        buttonType = AppActions.INVALID
-                        menu.open()
-                        scope.launch { shortcuts = actions.shortcuts(entry) }
-                        scope.launch { buttonType = actions.getButtonType(entry) }
+                        // PopupContainerWithArrow.populateAndShowRows
+                        // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Trebuchet/lineage-22.2/src/com/android/launcher3/popup/PopupContainerWithArrow.java#populateAndShowRows):
+                        // showForIcon counts the deep shortcuts and builds the system shortcuts first, then populateAndShowRows adds every row
+                        // before show(), so the block never grows once open. Here the shortcuts (PopupPopulator's query, sorted and cut by
+                        // sortAndFilterShortcuts inside it; a refusal or another home app gives none) and Uninstall's button type are asked
+                        // together off the main thread, then the menu opens with all its rows. The press gave its haptic already
+                        // (View.performLongClick's, before showForIcon): the menu opens without a second one.
+                        populating?.cancel()
+                        populating = scope.launch {
+                            val deepShortcuts = async { actions.shortcuts(entry) }
+                            val systemShortcuts = async { actions.getButtonType(entry) }
+                            shortcuts = deepShortcuts.await()
+                            buttonType = systemShortcuts.await()
+                            menu.open(haptic = false)
+                        }
                     },
                     onClick = { actions.launchFrom(entry, launchSource.getActivityLaunchOptions()) }
                 )
                 .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
         ) {
-            AppIcon(entry, iconSize, launchSource.iconBounds)
+            AppIcon(entry, iconSize, launchSource.iconBounds.then(menu.iconBounds))
             CellLabel(entry.label)
         }
-        PillMenu(menu, items)
+        // A home screen's menu: beside the icon, which stays (Trebuchet's PopupContainerWithArrow).
+        PillMenu(menu, items, placement = PillPlacement.BESIDE)
     }
 }
 

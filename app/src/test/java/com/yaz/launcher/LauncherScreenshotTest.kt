@@ -59,8 +59,11 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.percentOffset
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
@@ -91,6 +94,7 @@ import com.yaz.launcher.ui.component.startRevealHole
 import com.yaz.launcher.ui.glass.LocalGlass
 import com.yaz.launcher.ui.glass.rememberGlassLook
 import com.yaz.launcher.ui.theme.AppTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -618,6 +622,111 @@ class LauncherScreenshotTest {
     @Test
     fun hiddenAppMenu() = captureMultiDevice("menu_hidden_app", window = true, interact = { longPress(hasText(Fixtures.withHidden.hidden.first().label)) }) {
         SettingsWindow { HiddenAppsContent(Fixtures.withHidden, onLaunch = {}, onUnhide = {}) }
+    }
+
+    // ---- The home's menus beside their item (point 13): the icon stays at its place and the menu opens beside it, as Trebuchet's ArrowPopup
+    // places its container (the kit's PillMenu placed beside). Phone by day and by night, then the 200 % font, where the Apps panel has 4 rows
+    // to the 5 at full size: each picture names the cell at the same place in both. captureMultiDevice's variants, from
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
+
+    private fun captureBeside(screenshotName: String, interact: (fontScale: Float) -> Unit, body: @Composable () -> Unit) {
+        val (deviceName, qualifiers) = devices.first()
+        listOf(false, true).forEach { darkMode ->
+            captureForDevice(qualifiers, "src/test/screenshots/${screenshotName}_${deviceName}_${if (darkMode) "dark" else "light"}.png", darkMode, false, false, true, { interact(1f) }, body)
+        }
+        val savedFontScale = RuntimeEnvironment.getFontScale()
+        try {
+            val (edge, edgeQualifiers, fontScale) = edges.first()
+            RuntimeEnvironment.setFontScale(fontScale)
+            captureForDevice(edgeQualifiers, "src/test/screenshots/${screenshotName}_edge_${edge}.png", false, false, false, true, { interact(fontScale) }, body)
+        } finally {
+            if (RuntimeEnvironment.getFontScale() != savedFontScale) RuntimeEnvironment.setFontScale(savedFontScale)
+        }
+    }
+
+    // An app's menu beside its icon in the Apps panel, the same rows as appMenu's: [fullSize] the cell long pressed at full size, [doubleSize]
+    // the one at the same place at 200 %.
+    private fun appMenuBeside(screenshotName: String, fullSize: String, doubleSize: String) {
+        val shortcuts = listOf(
+            shortcut("scientific", "Scientific"),
+            shortcut("history", "History"),
+            shortcut("converter", "Converter"),
+            shortcut("currencies", "Convert currencies at today's exchange rates")
+        )
+        val actions = HomeActions(shortcuts = { shortcuts }, getButtonType = { AppActions.UNINSTALL })
+        captureBeside(screenshotName, interact = { fontScale ->
+            longPress(hasContentDescription(if (fontScale > 1f) doubleSize else fullSize), "Shortcut Menu")
+        }) {
+            Wallpaper { HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT) }
+        }
+    }
+
+    // Column 1, its middle row: above the icon, aligned to its left.
+    @Test
+    fun appMenuBesideColumn1() = appMenuBeside("menu_app_beside_column1", "Camera", "Camera")
+
+    // Column 3, its middle row: above the icon, aligned to its right.
+    @Test
+    fun appMenuBesideColumn3() = appMenuBeside("menu_app_beside_column3", "Notes", "Messages")
+
+    // The top row, in the middle column: below the icon, centred across (the menu is wider than either side leaves).
+    @Test
+    fun appMenuBesideTopRow() = appMenuBeside("menu_app_beside_top_row", "Dialer", "Contacts")
+
+    // The bottom row, in the middle column: above the icon, centred across.
+    @Test
+    fun appMenuBesideBottomRow() = appMenuBeside("menu_app_beside_bottom_row", "Maps", "Gallery")
+
+    // A long press of the finger at a place of the node whose long press is [label], [x] and [y] in parts of its size: Compose's touch
+    // injection (https://developer.android.com/develop/ui/compose/testing/interactions, performTouchInput and longClick).
+    private fun touchLongPress(label: String, x: Float, y: Float) {
+        val longClick = SemanticsMatcher("long press $label") { it.config.getOrNull(SemanticsActions.OnLongClick)?.label == label }
+        compose.waitForIdle()
+        compose.onAllNodes(longClick).onFirst().performTouchInput { longClick(percentOffset(x, y)) }
+    }
+
+    // The wallpaper's at a touch, the finger held where WorkspaceTouchListener takes it: the options beside the touch's square
+    // (Launcher.showDefaultOptions(x, y), OptionsPopupView.show).
+    @Test
+    fun wallpaperMenuAtATouch() = captureBeside("menu_wallpaper_touch", interact = { touchLongPress("Home options", 0.3f, 0.6f) }) {
+        Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions()) }
+    }
+
+    // The app's menu filled before it shows (point 13; PopupContainerWithArrow.populateAndShowRows adds every row before show()): nothing opens
+    // while the shortcuts or Uninstall's button type are still asked; once both answer it opens with every row, and none is added after. Drawn
+    // in captureForDevice's frame, through HomeContent.
+    @Test
+    fun appMenuOpensFilled() {
+        val shortcutsAnswer = CompletableDeferred<List<ShortcutInfo>>()
+        val buttonTypeAnswer = CompletableDeferred<Int>()
+        val actions = HomeActions(shortcuts = { shortcutsAnswer.await() }, getButtonType = { buttonTypeAnswer.await() })
+        RuntimeEnvironment.setQualifiers(devices.first().second)
+        compose.activity.setContent {
+            CompositionLocalProvider(LocalInspectionMode provides true) {
+                AppTheme(darkTheme = false, dynamicColor = false) {
+                    val look = rememberGlassLook(MaterialTheme.colorScheme, true, quiet = true)
+                    CompositionLocalProvider(LocalGlass provides look, LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                            Wallpaper { HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT) }
+                        }
+                    }
+                }
+            }
+        }
+        val rows = listOf("Scientific", "History", "Activities", "App info", "Hide", "Uninstall")
+        fun shown() = rows.filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+        longPress(hasContentDescription("Calculator"), "Shortcut Menu")
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(emptyList<String>(), shown())
+        shortcutsAnswer.complete(listOf(shortcut("scientific", "Scientific"), shortcut("history", "History")))
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(emptyList<String>(), shown())
+        buttonTypeAnswer.complete(AppActions.UNINSTALL)
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(rows, shown())
+        compose.mainClock.advanceTimeBy(1_000L)
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(rows, shown())
     }
 
     // ---- The guide: the real screen, its tiles read from the system as the app reads them.
