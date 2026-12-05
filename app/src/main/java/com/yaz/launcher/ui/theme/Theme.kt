@@ -60,9 +60,6 @@ fun AppTheme(
     )
 }
 
-/** Text size steps offered in Settings. Applied on top of Android's own font size. */
-val TEXT_SCALES = listOf(0.9f, 1f, 1.15f, 1.3f)
-
 /**
  * Every style scaled by [factor], line height included so lines keep their
  * rhythm. Scaling the typography rather than the density leaves icons,

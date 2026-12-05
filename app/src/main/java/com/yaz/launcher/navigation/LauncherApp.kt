@@ -187,18 +187,18 @@ fun LauncherApp(
             }
         }
         composable(Routes.SETTINGS) {
+            // No back arrow on Settings, Hidden apps and Activities: the system's Back (PlainBack below) and Home leave them.
             SettingsScreen(
-                onBack = { nav.popBackStack() },
                 onGuide = { nav.navigate(Routes.GUIDE) },
                 onHidden = { nav.navigate(Routes.HIDDEN) }
             )
         }
         composable(Routes.HIDDEN) {
-            HiddenAppsScreen(onBack = { nav.popBackStack() })
+            HiddenAppsScreen()
         }
         // The package is the route's argument, a string Navigation decodes (https://developer.android.com/guide/navigation/design#nav-with-args).
         composable(Routes.ACTIVITIES, arguments = listOf(navArgument("package") { type = NavType.StringType })) { entry ->
-            ActivitiesScreen(entry.arguments?.getString("package").orEmpty(), onBack = { nav.popBackStack() })
+            ActivitiesScreen(entry.arguments?.getString("package").orEmpty())
         }
         composable(Routes.GUIDE) {
             GuideScreen(onFinish = { nav.popBackStack() })

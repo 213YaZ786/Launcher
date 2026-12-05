@@ -336,7 +336,7 @@ class LauncherScreenshotTest {
 
     private fun settings(screenshotName: String, open: String? = null) =
         captureMultiDevice(screenshotName, interact = { if (open != null) tap(open) }) {
-            SettingsScreen(onBack = {}, onGuide = {}, onHidden = {})
+            SettingsScreen(onGuide = {}, onHidden = {})
         }
 
     @Test
@@ -351,6 +351,14 @@ class LauncherScreenshotTest {
     @Test
     fun settingsAbout() = settings("settings_about", open = "About")
 
+    // Appearance right to left: the title centred and the tiles mirrored. captureMultiDevice's rtl, as homeRightToLeft above, from
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
+    @Test
+    fun settingsAppearanceRightToLeft() =
+        captureMultiDevice("settings_appearance_rtl", rtl = true, interact = { tap("Appearance") }) {
+            SettingsScreen(onGuide = {}, onHidden = {})
+        }
+
     // The Glass effects tile on the real Settings page, tapped off and on again: the setting AppSurface reads follows each tap. Found by its text
     // and clicked as Compose's testing guide does (https://developer.android.com/develop/ui/compose/testing#finders).
     @Test
@@ -359,7 +367,7 @@ class LauncherScreenshotTest {
         // The tablet: the open section's tiles sit beside the list, all in view, so the tap lands on the tile.
         RuntimeEnvironment.setQualifiers(devices.last().second)
         compose.activity.setContent {
-            AppTheme(darkTheme = false, dynamicColor = false) { SettingsScreen(onBack = {}, onGuide = {}, onHidden = {}) }
+            AppTheme(darkTheme = false, dynamicColor = false) { SettingsScreen(onGuide = {}, onHidden = {}) }
         }
         compose.waitForIdle()
         tap("Appearance")
@@ -377,18 +385,18 @@ class LauncherScreenshotTest {
 
     @Test
     fun hiddenApps() = captureMultiDevice("hidden_apps") {
-        HiddenAppsContent(Fixtures.withHidden, onBack = {}, onLaunch = {}, onUnhide = {})
+        HiddenAppsContent(Fixtures.withHidden, onLaunch = {}, onUnhide = {})
     }
 
     // A one-letter name, an Arabic name and the longest name of the list, hidden.
     @Test
     fun hiddenAppsNames() = captureMultiDevice("hidden_apps_names") {
-        HiddenAppsContent(edgeNames.copy(hidden = edgeNames.apps.take(5) + edgeNames.apps[22]), onBack = {}, onLaunch = {}, onUnhide = {})
+        HiddenAppsContent(edgeNames.copy(hidden = edgeNames.apps.take(5) + edgeNames.apps[22]), onLaunch = {}, onUnhide = {})
     }
 
     @Test
     fun hiddenAppsEmpty() = captureMultiDevice("hidden_apps_empty") {
-        HiddenAppsContent(Fixtures.full, onBack = {}, onLaunch = {}, onUnhide = {})
+        HiddenAppsContent(Fixtures.full, onLaunch = {}, onUnhide = {})
     }
 
     // ---- Activities: the real screen over a package given to Robolectric's package manager (ShadowPackageManager.installPackage).
@@ -435,13 +443,13 @@ class LauncherScreenshotTest {
         )
         // One activity already in the Apps panel, so its row shows the pin.
         GlobalContext.get().get<SettingsStore>().update { it.copy(pinned = listOf(PinnedActivity(pkg, "$pkg.X", 0L, "X"))) }
-        captureMultiDevice("activities", interact = { waitFor("Internal debug") }) { ActivitiesScreen(pkg, onBack = {}) }
+        captureMultiDevice("activities", interact = { waitFor("Internal debug") }) { ActivitiesScreen(pkg) }
     }
 
     @Test
     fun activitiesEmpty() {
         install("com.example.empty", "Empty", emptyList())
-        captureMultiDevice("activities_empty", interact = { waitFor("No activities") }) { ActivitiesScreen("com.example.empty", onBack = {}) }
+        captureMultiDevice("activities_empty", interact = { waitFor("No activities") }) { ActivitiesScreen("com.example.empty") }
     }
 
     // ---- The guide: the real screen, its tiles read from the system as the app reads them.

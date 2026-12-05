@@ -52,7 +52,7 @@ import com.yaz.launcher.ui.icon.PanelIcons
 import org.koin.compose.koinInject
 
 @Composable
-fun HiddenAppsScreen(onBack: () -> Unit) {
+fun HiddenAppsScreen() {
     val model: LauncherModel = koinInject()
     val store: SettingsStore = koinInject()
     val state by model.state.collectAsState()
@@ -62,7 +62,6 @@ fun HiddenAppsScreen(onBack: () -> Unit) {
     CompositionLocalProvider(LocalIconStyle provides IconStyle(settings.iconShape, settings.themedIcons)) {
         HiddenAppsContent(
             state = state,
-            onBack = onBack,
             // The Apps panel's path: ItemClickHandler.onClickAppShortcut (handleDisabledItemClicked, then startActivitySafely with the tapped row's launch
             // options and its activity_not_found toast), HomeScreen's port
             // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/touch/ItemClickHandler.java#onClickAppShortcut).
@@ -78,14 +77,13 @@ fun HiddenAppsScreen(onBack: () -> Unit) {
 @Composable
 fun HiddenAppsContent(
     state: LauncherState,
-    onBack: () -> Unit,
     onLaunch: (AppEntry) -> Unit,
     onUnhide: (AppEntry) -> Unit,
     // Starts the app from the tapped row, where the launch animation starts (HomeActions.launchFrom's way); [onLaunch] by default.
     onLaunchFrom: (AppEntry, LaunchSource?) -> Unit = { entry, _ -> onLaunch(entry) }
 ) {
     val list = rememberLazyListState()
-    ListFrame(stringResource(R.string.hidden_title), list, onBack) { padding ->
+    ListFrame(stringResource(R.string.hidden_title), list) { padding ->
         Box(Modifier.fillMaxSize()) {
             when {
                 // Nothing before the model has loaded, or the empty state would flash.

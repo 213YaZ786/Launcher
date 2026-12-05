@@ -2,8 +2,8 @@ package com.yaz.launcher.feature.common
 
 // The pieces of the Hidden apps and Activities screens.
 // - ListFrame: the screen of Settings (this app's feature/settings/SettingsScreen.kt): the home is the wallpaper, so the screen brings its own ground
-//   (glassGround), FloatingFrame with the title centred (large, folding as the list scrolls) and a round glass Back at the start. The list
-//   scrolls under the header, which takes the drag too (FloatingFrame's `scroll`).
+//   (glassGround), FloatingFrame with the title small, centred and pinned, no back arrow. The list scrolls under the header, which takes the
+//   drag too (FloatingFrame's `scroll`).
 // - ListRow: a row of the suite's lists, Passwords' EntryLine (YAZ/Passwords at HEAD, feature/common/EntryParts.kt): a zone with the leading picture,
 //   the title and a second line, its whole width the tap target and long press, sinking under the finger (Pop.kt); the corners are Material 3's
 //   ExtraLarge (the pane/card role, never a hand-written radius). A row that cannot be used is greyed and takes no tap.
@@ -25,15 +25,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.yaz.launcher.R
 import com.yaz.launcher.feature.home.setInsets
-import com.yaz.launcher.feature.settings.SettingsIcons
-import com.yaz.launcher.ui.component.FloatingAction
 import com.yaz.launcher.ui.component.FloatingFrame
 import com.yaz.launcher.ui.component.FloatingTop
-import com.yaz.launcher.ui.component.LargeTitle
 import com.yaz.launcher.ui.component.ZoneSurface
 import com.yaz.launcher.ui.component.sinkClickable
 import com.yaz.launcher.ui.glass.LocalGlass
@@ -43,16 +38,19 @@ import com.yaz.launcher.ui.glass.glassGround
 val ListWidth = 640.dp
 
 // Settings' frame, https://developer.android.com/develop/ui/compose/lists for the list inside it.
+// The top as Frontr's Settings: the title small, centred and pinned, no back arrow (the system's Back and Home leave, PlainBack), the list
+// fading under it (softEdge). Ported from the FloatingFrame call of
+// https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/feature/settings/SettingsScreen.kt#L601-L609
 @Composable
-fun ListFrame(title: String, scroll: ScrollableState, onBack: () -> Unit, content: @Composable (PaddingValues) -> Unit) {
+fun ListFrame(title: String, scroll: ScrollableState, content: @Composable (PaddingValues) -> Unit) {
     // The ground fills the window; the frame keeps clear of the side bars and the cut-out (ActivityAllAppsContainerView.setInsets' margins,
     // feature/home/AppsPanel.kt's setInsets: the same container margins for the lists of Hidden apps and Activities).
     BoxWithConstraints(Modifier.fillMaxSize().glassGround(LocalGlass.current, MaterialTheme.colorScheme.background).setInsets()) {
         FloatingFrame(
             bottom = 0.dp,
             scroll = scroll,
-            top = { FloatingTop(title, leading = { FloatingAction(SettingsIcons.ArrowBack, stringResource(R.string.back), onBack) }) },
-            largeTitle = LargeTitle(title),
+            softEdge = true,
+            top = { FloatingTop(title) },
             content = content
         )
     }

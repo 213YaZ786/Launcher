@@ -48,7 +48,8 @@ fun ComponentActivity.AppSurface(content: @Composable () -> Unit) {
         onDispose { }
     }
 
-    AppTheme(darkTheme = dark, pureBlack = settings.pureBlack, textScale = settings.textScale) {
+    // A stored step outside TEXT_SCALES (Display.kt; Frontr's 0.9 of before) reads as 1.
+    AppTheme(darkTheme = dark, pureBlack = settings.pureBlack, textScale = settings.textScale.takeIf { it in TEXT_SCALES } ?: 1f) {
         // The quiet glass on every surface (Store's AppSurface; base kit, ui/glass/Glass.kt: Haze's materials,
         // https://github.com/chrisbanes/haze/blob/main/haze-materials/src/commonMain/kotlin/dev/chrisbanes/haze/blur/materials/HazeMaterials.kt;
         // the user, 2026-11-01).

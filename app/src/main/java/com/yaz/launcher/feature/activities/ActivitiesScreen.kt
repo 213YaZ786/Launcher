@@ -60,7 +60,7 @@ import org.koin.compose.koinInject
 private class Loaded(val title: String, val activities: List<ActivityModel>)
 
 @Composable
-fun ActivitiesScreen(packageName: String, onBack: () -> Unit) {
+fun ActivitiesScreen(packageName: String) {
     val model: LauncherModel = koinInject()
     val store: SettingsStore = koinInject()
     val state by model.state.collectAsState()
@@ -90,7 +90,7 @@ fun ActivitiesScreen(packageName: String, onBack: () -> Unit) {
         }
     }
 
-    ListFrame(title, list, onBack) { padding ->
+    ListFrame(title, list) { padding ->
         Box(Modifier.fillMaxSize()) {
             val shown = loaded
             when {
