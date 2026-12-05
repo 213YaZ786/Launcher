@@ -154,6 +154,7 @@ import com.yaz.launcher.ui.icon.AppIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import org.koin.compose.koinInject
 
 // ActivityAllAppsContainerView.AdapterHolder.MAIN and WORK, the tab Launcher.onNewIntent asks showAllAppsWithSelectedTabFromIntent for: the
@@ -581,7 +582,21 @@ fun HomeContent(
         // The panels start under the header, which holds the system bars' and the cut-out's room itself; before it is measured, the safe top
         // (the status bar when shown, else the cut-out) and a margin.
         val safeTop = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
-        val top = if (headerPx > 0) with(density) { headerPx.toDp() } else safeTop + margin
+        // The header's height the panels take is AllAppsTransitionController's shift range: given by setShiftRange when the device profile is
+        // made or changes (its constructor and onDeviceProfileChanged), never per frame of a transition, and read back by getShiftRange
+        // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Trebuchet/lineage-22.2/src/com/android/launcher3/allapps/AllAppsTransitionController.java#setShiftRange).
+        // Here the header's measured height stands for the device profile: set while no panel is out, and at the header's first measure (the
+        // constructor's call), then kept from a panel's first move until it is closed again. A row the header gains meanwhile (a missed call's
+        // capsule) never moves a panel's top, its grid or the bottom panel's travel.
+        val panelsOut by remember {
+            derivedStateOf {
+                abs(side.offsetOrZero()) > 0.5f || sheet.offsetOrZero() < -0.5f || side.targetValue != Side.CLOSED || sheet.targetValue != Sheet.CLOSED
+            }
+        }
+        val transitionController = remember { HeaderShiftRange() }
+        if (!panelsOut || transitionController.getShiftRange() == 0) transitionController.setShiftRange(headerPx)
+        val shiftRange = transitionController.getShiftRange()
+        val top = if (shiftRange > 0) with(density) { shiftRange.toDp() } else safeTop + margin
         val bottom = navigationBarBottom() + margin
         // The side panels start from their screen edge (no margin on that side, the other keeps one on a phone); their travel is their width,
         // which takes them fully off the screen. The bottom panel keeps its bottom margin; Apps and Recents both take the height from under
@@ -601,20 +616,12 @@ fun HomeContent(
         val leftVisible by remember { derivedStateOf { side.offsetOrZero() > 0.5f } }
         val rightVisible by remember { derivedStateOf { side.offsetOrZero() < -0.5f } }
         val bottomVisible by remember { derivedStateOf { sheet.offsetOrZero() < -0.5f } }
-        // The bottom panel's travel does not change while a panel is out: Trebuchet's AllAppsTransitionController gives its shift range once
-        // (setShiftRange, a constant of the device profile, never a size that moves with the content,
-        // https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/allapps/AllAppsTransitionController.java).
-        // Here the header grows as a panel comes out (its clock, capsules and alarm appear): Modifier.anchoredDraggable's state, given new anchors
-        // while the finger drags it, cannot snap and keeps a target of the old anchors for good (AnchoredDraggableState.updateAnchors sets
-        // dragTarget, which only an animateTo clears, https://github.com/androidx/androidx/blob/androidx-main/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/gestures/AnchoredDraggable.kt):
+        // The bottom panel's travel is the screen under that same shift range, so it does not change while a panel is out either: given new
+        // anchors while the finger drags it, Modifier.anchoredDraggable's state cannot snap and keeps a target of the old anchors for good
+        // (AnchoredDraggableState.updateAnchors sets dragTarget, which only an animateTo clears, https://github.com/androidx/androidx/blob/androidx-main/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/gestures/AnchoredDraggable.kt):
         // isAnimationRunning then stays true, so the next touch starts a drag at once (a tap on an icon is lost, a long press on the wallpaper
-        // never comes) and targetValue says Closed on an open panel. So the header height that sets the travel is the one read while no
-        // bottom panel is out; the panel's own height follows the live header.
-        val sheetOut by remember { derivedStateOf { sheet.offsetOrZero() < -0.5f || sheet.targetValue != Sheet.CLOSED } }
-        val travelHeader = remember { IntArray(1) }
-        if (!sheetOut) travelHeader[0] = headerPx
-        val travelTop = if (travelHeader[0] > 0) with(density) { travelHeader[0].toDp() } else safeTop + margin
-        val bottomTravel = with(density) { (maxHeight - travelTop).toPx() }
+        // never comes) and targetValue says Closed on an open panel.
+        val bottomTravel = with(density) { (maxHeight - top).toPx() }
         // A side panel with the Apps grid open takes the drag only at the grid's edge on the closing side (the grid takes the swipe elsewhere).
         // The grid's place is the one it had when the finger went down (sideStartAtEdge, set below), not the live one, as Trebuchet's
         // AllAppsSwipeController decides at the touch's start: a drag that began in the middle of the grid never closes the panel.
@@ -910,6 +917,21 @@ private fun BoxScope.SidePanel(
         )
         PanelKind.NONE -> Unit
     }
+    }
+}
+
+/**
+ * AllAppsTransitionController's shift range alone, in px: mShiftRange, read by getShiftRange and given by setShiftRange, which "updates the total
+ * scroll range but does not update the UI" (the panels read it at their next composition).
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Trebuchet/lineage-22.2/src/com/android/launcher3/allapps/AllAppsTransitionController.java#setShiftRange
+ */
+private class HeaderShiftRange {
+    private var mShiftRange = 0
+
+    fun getShiftRange(): Int = mShiftRange
+
+    fun setShiftRange(shiftRange: Int) {
+        mShiftRange = shiftRange
     }
 }
 

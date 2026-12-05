@@ -1,13 +1,15 @@
 package com.yaz.launcher.feature.home
 
-// The header drawn at the top of the screen while a panel is open or opening, in place of the status bar (the home screen hides it). Rows, each
-// line shown only when it has something:
-// - the time large, the seconds smaller after it (left), the phone's mode (icon only, vibrate, silent or Do not disturb, its words as the description)
-//   just before the battery, then the battery (right), all centred on the digits' height, as SystemUI's shade header puts the status icons before the battery;
-// - under the battery, while charging, the time left;
-// - the date lines and the special Hijri day (left), the round glass Settings button (right);
-// - the next alarm, alone (left);
-// - one row of glass capsules, the missed calls and the unread messages, only when there are some.
+// The header drawn at the top of the screen while a panel is open or opening, in place of the status bar (the home screen hides it), laid out as
+// SystemUI's expanded shade header (qs_header.xml's qs_header_constraint over combined_qs_header.xml), our items in its slots:
+// - row 1, 48 dp at least (large_screen_shade_header_min_height): the clock at the start, one string with its seconds and its period in one
+//   style, TextAutoSize on one line; the round glass Settings button at the end;
+// - row 2, 48 dp at least: the date (VariableDateView: the long pattern when it fits, else the short), Gregorian, Hijri or both on two lines as
+//   the setting says, the special Hijri day after them in tertiary; at the end shade_header_system_icons: the next alarm's icon, the phone's
+//   mode (vibrate, silent or Do not disturb), the battery with its percent and, while charging, its time left beside it (MODE_ESTIMATE);
+// - row 3, only when there are some: glass capsules, the missed calls and the unread messages.
+// Its height never changes while it is shown: every row has its least height, and what it reads is read when the home starts, not when a panel
+// opens (combined_qs_header.xml keeps its height constant "to avoid requestLayout calls on each frame").
 // Taps, as SystemUI's ShadeHeaderController (clock.setOnClickListener { launchClockActivity() }, batteryIcon.setOnClickListener with
 // ACTION_POWER_USAGE_SUMMARY) and Lawnchair's smartspace: the time and the alarm open the next alarm's showIntent, else the clock's alarms
 // (launchClockActivity); the battery and the time left open the battery usage; the mode opens the sound settings (BottomBarViewModel.onSettingsClicked);
@@ -17,17 +19,14 @@ package com.yaz.launcher.feature.home
 // Compared: SystemUI's shade header (clock at the start, battery at the end, https://github.com/LineageOS/android_frameworks_base/blob/lineage-22.2/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt),
 // iOS (the battery pill with the percent inside, the Lock Screen's glanceables), Pixel Launcher (notification dots with counts); winner per piece:
 // SystemUI's two-ended header, iOS's battery.
-// The time and the battery share a row with their centres aligned (Row, Alignment.CenterVertically); the time's line box is trimmed to the glyphs with
-// Compose's LineHeightStyle(Alignment.Center, Trim.Both), the way the text guide trims a line's extra leading
-// (https://developer.android.com/develop/ui/compose/text/style-paragraph#line-height), so the digits sit at the middle of their box and the battery
-// beside it is centred on them.
 // The battery is drawn with Compose's Canvas (Modifier.drawBehind, https://developer.android.com/develop/ui/compose/graphics/draw/overview) after the look of
-// iOS's pill and SystemUI's battery meter (BatteryMeterDrawable, a body with a nub and the level as the fill,
-// https://github.com/LineageOS/android_frameworks_base/blob/lineage-22.2/packages/SystemUI/src/com/android/systemui/battery/BatteryMeterView.java); the colours: the
-// charging green of iOS (system green 34C759), the Low Power Mode yellow of iOS (FFCC00), Material's error at 20 % or less. The number is drawn in two
-// clipped layers at the fill's edge (a knockout), so it reads on the fill and on the empty part.
+// iOS's pill and SystemUI's unified battery (BatteryMeterView with newStatusBarIcons: the percent inside the body, the estimate in a text after it,
+// https://github.com/LineageOS/android_frameworks_base/blob/lineage-22.2/packages/SystemUI/src/com/android/systemui/battery/BatteryMeterView.java#updatePercentText);
+// its colours are the theme's roles: outline and fill onSurface, primary while charging (the bolt too), tertiary in battery saver, error at 20 % or
+// less. The number is drawn in two clipped layers at the fill's edge (a knockout), so it reads on the fill and on the empty part.
 // The counts are the active notifications of the default phone and messages apps (data/notify, Trebuchet's DotInfo totals);
-// the readers are data/glance. Everything stops with the header ([shown] false), nothing runs in the background.
+// the readers are data/glance. They read while the home is started (its window shown), so the header is whole before any panel opens; only the
+// clock ticks with the header shown, and nothing runs once the home is stopped.
 // Input: while no panel is open the header takes none at all. A Material Surface swallows the touches over it (it has an empty pointerInput), so
 // while the header is not shown the glass capsules and the button are replaced by plain boxes of the same minimum size; the header is also drawn
 // under the panels, which start under its measured height.
@@ -41,6 +40,11 @@ import android.os.Build
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.Settings
+import android.icu.text.DateFormat
+import android.icu.text.DisplayContext
+import android.icu.util.Calendar
+import android.icu.util.GregorianCalendar
+import android.icu.util.ULocale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,13 +55,13 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
@@ -67,6 +71,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -87,13 +92,20 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -102,8 +114,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -122,20 +135,16 @@ import com.yaz.launcher.data.glance.rememberPhone
 import com.yaz.launcher.data.notify.NotificationDots
 import com.yaz.launcher.data.settings.DateMode
 import com.yaz.launcher.ui.component.BoldIconButton
+import com.yaz.launcher.ui.component.PageGutter
 import com.yaz.launcher.ui.component.ReadableMinSize
 import com.yaz.launcher.ui.component.ZoneSurface
 import com.yaz.launcher.ui.component.rememberHaptics
 import com.yaz.launcher.ui.icon.AppIcons
 import java.text.NumberFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-// iOS's system green and Low Power Mode yellow.
-private val ChargingGreen = Color(0xFF34C759)
-private val SaverYellow = Color(0xFFFFCC00)
-
-/** The least size of a button or capsule of the header. */
-private val TARGET = 44.dp
 
 // ShadeHeaderController's DEFAULT_CLOCK_INTENT, the clock's alarms
 // (https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.0/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt#launchClockActivity).
@@ -211,9 +220,102 @@ private fun Modifier.tap(enabled: Boolean, label: String, shape: Shape, onClick:
         minimumInteractiveComponentSize()
     }
 
+// The battery's modes of BatteryMeterView.BatteryPercentMode: MODE_ON shows the percent, MODE_ESTIMATE the percent and the time estimate.
+private const val MODE_ON = 1
+private const val MODE_ESTIMATE = 3
+
+// QsBatteryModeController's companion: MotionLayout frames are in [0, 100], where 0 and 100 are reserved for start and end frames; a single buffer
+// frame makes sure the battery view faded out completely before its state changes.
+private const val MOTION_LAYOUT_MAX_FRAME = 100
+private const val BUFFER_FRAME_COUNT = 1
+
+// QsBatteryModeController.updateResources, with SystemUI's R.integer.fade_in_start_frame (58) and fade_out_complete_frame (14)
+// (https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/res/values/integers.xml).
+private val fadeInStartFraction: Float = (58 - BUFFER_FRAME_COUNT) / MOTION_LAYOUT_MAX_FRAME.toFloat()
+private val fadeOutCompleteFraction: Float = (14 + BUFFER_FRAME_COUNT) / MOTION_LAYOUT_MAX_FRAME.toFloat()
+
+/** The header is always SystemUI's expanded one: it fades in with the panels and never collapses into a QQS row. */
+private const val QS_EXPANDED_FRACTION = 1f
+
 /**
- * The header. [shown] is true while a panel is open or opening: only then does the clock tick, do the receivers listen and the buttons answer a tap
- * (the caller sets its alpha and hides it from accessibility when it is not shown). [onOpen] starts the app of a package, [onSettings] opens Settings.
+ * QsBatteryModeController.getBatteryMode: an appropriate BatteryPercentMode for the [qsExpandedFraction] and the cut-out. No estimate in the QQS
+ * header on a device with a centre cut-out; null while the battery icon is invisible during the qs-qqs transition.
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/src/com/android/systemui/shade/QsBatteryModeController.kt#getBatteryMode
+ * Changes: [hasCenterCutout] is given (the header is never the QQS one, so it is called with QS_EXPANDED_FRACTION and false).
+ * not ported: updateResources (its two frames are the constants above), hasCenterCutout (StatusBarContentInsetsProvider is SystemUI's own).
+ */
+private fun getBatteryMode(hasCenterCutout: Boolean, qsExpandedFraction: Float): Int? =
+    when {
+        qsExpandedFraction > fadeInStartFraction -> MODE_ESTIMATE
+        qsExpandedFraction < fadeOutCompleteFraction ->
+            if (hasCenterCutout) {
+                MODE_ON
+            } else {
+                MODE_ESTIMATE
+            }
+        else -> null
+    }
+
+// The date's skeletons, long then short, as combined_qs_header.xml gives VariableDateView its longDatePattern and shortDatePattern
+// (abbrev_wday_month_day_no_year_alarm EEEMMMd and abbrev_month_day_no_year MMMd,
+// https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/res-keyguard/values/donottranslate.xml).
+// The header has a row of its own for the date, so the Gregorian line starts one step longer, the weekday and month written out, and falls back to
+// SystemUI's long one; the Hijri line, with no weekday, writes its month and year out, then abbreviates the month without the year, as SystemUI's
+// short one.
+private const val GREGORIAN_LONGER_PATTERN = "EEEEdMMMM"
+private const val GREGORIAN_SHORTER_PATTERN = "EEEMMMd"
+private const val HIJRI_LONGER_PATTERN = "dMMMMy"
+private const val HIJRI_SHORTER_PATTERN = "dMMM"
+
+/**
+ * VariableDateViewController's getFormatFromPattern: a format for the skeleton [pattern] in the locale [l], capitalised for the beginning of a
+ * sentence (CAPITALIZATION_FOR_STANDALONE would hit ICU's issue 21631).
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/src/com/android/systemui/statusbar/policy/VariableDateViewController.kt#getFormatFromPattern
+ * Changes: the [calendar] it formats in is given, so one skeleton serves the Gregorian line and the Hijri one (Umm al-Qura), and the header's
+ * locale stands for Locale.getDefault().
+ * not ported: EMPTY_FORMAT (the empty pattern is never chosen here, see maybeChangeFormat).
+ */
+internal fun getFormatFromPattern(pattern: String, calendar: Calendar, l: Locale): DateFormat {
+    val format = DateFormat.getInstanceForSkeleton(calendar, pattern, l)
+    format.setContext(DisplayContext.CAPITALIZATION_FOR_BEGINNING_OF_SENTENCE)
+    return format
+}
+
+/**
+ * VariableDateViewController's getTextForFormat, without its EMPTY_FORMAT case.
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/src/com/android/systemui/statusbar/policy/VariableDateViewController.kt#getTextForFormat
+ */
+internal fun getTextForFormat(date: Date, format: DateFormat): String = format.format(date)
+
+/**
+ * VariableDateViewController.maybeChangeFormat: start with the longer pattern and see what fits [availableWidth], else the shorter one.
+ * [getTextForPattern] is getTextForFormat(currentTime, getFormatFromPattern(pattern)), [getDesiredWidthForText] VariableDateView's (the text's
+ * width on one line, StaticLayout.getDesiredWidth there, Compose's TextMeasurer here).
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/src/com/android/systemui/statusbar/policy/VariableDateViewController.kt#maybeChangeFormat
+ * not ported: changePattern("") when the shorter pattern does not fit either (SystemUI then shows no date; here the shorter text stays and wraps,
+ * nothing hidden at a 200 % font), freezeSwitching and lastWidth (the controller's guards against a pass per frame of the QS animation: Compose
+ * chooses again only when the width or the text changes).
+ */
+internal fun <T> maybeChangeFormat(
+    availableWidth: Int,
+    longerPattern: String,
+    shorterPattern: String,
+    getTextForPattern: (String) -> T,
+    getDesiredWidthForText: (T) -> Float
+): String {
+    // Start with longer pattern and see what fits
+    val text = getTextForPattern(longerPattern)
+    val length = getDesiredWidthForText(text)
+    if (length <= availableWidth) {
+        return longerPattern
+    }
+    return shorterPattern
+}
+
+/**
+ * The header. [shown] is true while a panel is open or opening: only then does the clock tick and do the buttons answer a tap (the caller sets its
+ * alpha and hides it from accessibility when it is not shown); everything else is read while the home is started. [onOpen] starts the app of a
+ * package, [onSettings] opens Settings.
  */
 @Composable
 fun PanelHeader(
@@ -227,24 +329,25 @@ fun PanelHeader(
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
     val started by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    // Nothing is read while the activity is stopped, even with a panel left open.
-    val active = shown && started.isAtLeast(Lifecycle.State.STARTED)
+    // Everything but the clock is read while the home is started, a panel open or not, so the header has its rows before a panel opens and none
+    // arrives once it is shown; nothing is read while the activity is stopped, even with a panel left open.
+    val home = started.isAtLeast(Lifecycle.State.STARTED)
+    val active = shown && home
     val now by rememberClock(active)
-    val battery by rememberBattery(active)
-    val phone by rememberPhone(active)
+    val battery by rememberBattery(home)
+    val phone by rememberPhone(home)
     val counts by NotificationDots.counts.collectAsState()
-    // The default phone and messages apps, asked each time the header appears and kept after (the header does not jump as it closes).
-    var dialer by remember { mutableStateOf<String?>(null) }
-    var messages by remember { mutableStateOf<String?>(null) }
+    // The default phone and messages apps, asked as the home composes the header and each time it starts again, so the capsules' row is there at
+    // the header's first measure.
+    val dialer = remember(home) { defaultDialerPackage(context) }
+    val messages = remember(home) { defaultSmsPackage(context) }
     // Whether an activity answers each tap's Intent, asked at the same time (an element whose Intent no activity answers is not clickable).
     var clockOpens by remember { mutableStateOf(false) }
     var batteryOpens by remember { mutableStateOf(false) }
     var modeOpens by remember { mutableStateOf(false) }
     var calendarOpens by remember { mutableStateOf(false) }
-    LaunchedEffect(active) {
-        if (active) {
-            dialer = defaultDialerPackage(context)
-            messages = defaultSmsPackage(context)
+    LaunchedEffect(home) {
+        if (home) {
             withContext(Dispatchers.IO) {
                 clockOpens = canOpen(context, DEFAULT_CLOCK_INTENT)
                 batteryOpens = canOpen(context, POWER_USAGE_INTENT)
@@ -259,19 +362,10 @@ fun PanelHeader(
     val minute = now / 60_000L
     val clock = remember(minute, active, locale) { GlanceDate.clock(context, now, locale) }
     val period = remember(minute, active, locale) { GlanceDate.dayPeriod(context, now, locale) }
-    val gregorian = remember(minute, locale, dateMode) { if (dateMode != DateMode.HIJRI) GlanceDate.gregorian(now, locale) else null }
-    val hijri = remember(minute, locale, dateMode) { if (dateMode != DateMode.GREGORIAN) GlanceDate.hijri(now, locale) else null }
+    val currentTime = remember(minute) { Date(now) }
     val special = remember(minute, locale, dateMode) { if (dateMode != DateMode.GREGORIAN) GlanceDate.special(now, locale) else null }
     val specialText = special?.let { if (it.number > 0) stringResource(it.name, it.number) else stringResource(it.name) }
     val alarm = if (phone.alarmAt > 0L) stringResource(R.string.header_alarm, GlanceDate.timeOfDay(context, phone.alarmAt, locale)) else null
-    val timeLeft = battery?.let { state ->
-        when {
-            !state.charging -> null
-            state.charged || state.percent >= 100 -> stringResource(R.string.header_charged)
-            state.remainingMs > 0L -> stringResource(R.string.header_time_left, GlanceDate.duration(state.remainingMs, locale))
-            else -> null
-        }
-    }
     val mode = when (phone.mode) {
         PhoneMode.NORMAL -> null
         PhoneMode.VIBRATE -> AppIcons.Vibrate to stringResource(R.string.header_mode_vibrate)
@@ -296,87 +390,89 @@ fun PanelHeader(
     val openBattery = { haptics.tick(); launchAction(context, POWER_USAGE_INTENT, null); onLaunched() }
     val openCalendar = { haptics.tick(); launchAction(context, getOpenCalendarIntent(), null); onLaunched() }
 
+    // SystemUI's ExpandedShadeHeader, the shade header in Compose: a Column, the clock's row (the clock at its start), then a Row with the
+    // VariableDayDate at the start and the SystemIconContainer at the end, StatusIcons then BatteryIcon. Each row is at least CollapsedHeight
+    // (48 dp, large_screen_shade_header_min_height of qs_header.xml's qs_header_constraint, which is Material's least touch target:
+    // LocalMinimumInteractiveComponentSize here); the header is padded by qs_panel_padding at its sides (combined_qs_header.xml), PageGutter here.
+    // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeHeader.kt#ExpandedShadeHeader
+    // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/res/xml/qs_header.xml#qs_header_constraint
+    // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/res/layout/combined_qs_header.xml
+    // https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/InteractiveComponentSize.kt#minimumInteractiveComponentSize
+    // Changes: the clock is drawn at its size (TextAppearance.QS.Status's 14 sp times the scale of 2.57: Material's displaySmall, read from the
+    // theme) rather than scaled by a graphicsLayer from the QQS one; the date and the system icons share their row in ExpandedContent (below);
+    // the Settings button sits at the clock's end, where qs_header.xml puts privacy_container.
+    // not ported: ExpandedShadeHeader as a function of its own (its body is PanelHeader's), minimumInteractiveComponentSize (Material's, called)
+    // not ported: TextAutoSizeBasicTextSample (a sample: its BasicText call is taken), ShadeCarrierGroup (a home screen has no carrier names)
+    // not ported: PrivacyChip (SystemUI's own), defaultMinSize(ExpandedHeight) (each row has its least height instead)
+    // not ported: useExpandedFormat (the header is always the expanded one), the Spacer 5 dp wide between the rows (a width in a column)
+    val minHeight = LocalMinimumInteractiveComponentSize.current
     Column(
         modifier
             .fillMaxWidth()
             // Clear of a cut-out and the system bars at the top and sides, whether the status bar is shown or hidden.
             .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp)
+            .padding(horizontal = PageGutter)
     ) {
-        // The time and the battery: one row, both centred on the same line.
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            val style = MaterialTheme.typography.displayLarge.copy(
-                fontWeight = FontWeight.Medium,
-                color = LocalContentColor.current,
-                lineHeightStyle = LineHeightStyle(alignment = LineHeightStyle.Alignment.Center, trim = LineHeightStyle.Trim.Both)
-            )
-            // The seconds and the period at 0.4 of the style's size, in sp, rather than 0.4 em of the size TextAutoSize picks (24 sp at its
-            // smallest made them 9.6 sp); raised to ReadableMinSize, 14 sp, when under it (no text under 14 sp, Suite U1, as Frontr's
-            // https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/ui/theme/Type.kt#Typography).
-            val secondsSize = (style.fontSize * 0.4f).let { if (it < ReadableMinSize) ReadableMinSize else it }
+        Row(modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = minHeight), verticalAlignment = Alignment.CenterVertically) {
+            // The clock: one string with its seconds and its period, singleLine as SystemUI's Clock, shrunk down to ReadableMinSize when the row is
+            // narrow, as TextAutoSizeBasicTextSample sizes a BasicText; its box keeps the style's whole line height, so a shrunk clock never lowers
+            // the row (https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/foundation/foundation/samples/src/main/java/androidx/compose/foundation/samples/TextAutoSizeSample.kt#TextAutoSizeBasicTextSample).
+            val style = MaterialTheme.typography.displaySmall.copy(color = LocalContentColor.current)
+            val lineHeight = with(LocalDensity.current) { style.lineHeight.toDp() }
             // The tap sits on the digits only, not on the empty width after them.
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            Box(modifier = Modifier.weight(1f).defaultMinSize(minHeight = lineHeight), contentAlignment = Alignment.CenterStart) {
                 BasicText(
-                    buildAnnotatedString {
-                        append(clock)
-                        withStyle(SpanStyle(fontSize = secondsSize)) {
-                            append(GlanceDate.seconds(now, locale))
-                            if (period != null) append(" $period")
-                        }
-                    },
+                    clock + GlanceDate.seconds(now, locale) + (period?.let { " $it" } ?: ""),
                     style = style,
                     maxLines = 1,
-                    autoSize = TextAutoSize.StepBased(minFontSize = 24.sp, maxFontSize = style.fontSize, stepSize = 1.sp),
+                    autoSize = TextAutoSize.StepBased(minFontSize = ReadableMinSize, maxFontSize = style.fontSize, stepSize = 1.sp),
                     modifier = Modifier.tap(clockTap, clockLabel, zone, openClock)
                 )
             }
-            // The mode's icon just before the battery (SystemUI's status icons come before the battery), its words as the description.
-            mode?.let { (icon, words) ->
-                Box(Modifier.tap(shown && modeOpens, modeLabel, CircleShape) {
-                    haptics.tick()
-                    launchAction(context, SOUND_SETTINGS_INTENT, null)
-                    onLaunched()
-                },contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = words, modifier = Modifier.size(18.dp))
-                }
-            }
-            battery?.let { BatteryPill(it, locale, Modifier.tap(shown && batteryOpens, batteryLabel, zone, openBattery)) }
-        }
-        timeLeft?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.align(Alignment.End).padding(top = 4.dp).tap(shown && batteryOpens, batteryLabel, zone, openBattery)
-            )
-        }
-        // The date on the left, Settings on the right on the same row.
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            // One tap for the three date lines, on the words only (the box takes the width, the column inside wraps them).
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                Column(Modifier.tap(shown && calendarOpens, dateLabel, zone, openCalendar)) {
-                    gregorian?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
-                    hijri?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
-                    specialText?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.tertiary) }
-                }
-            }
             if (shown) {
-                // The suite's round glass icon button, at least 44 dp.
-                // One tick: BoldIconButton's own.
-                BoldIconButton(onClick = onSettings, modifier = Modifier.sizeIn(minWidth = TARGET, minHeight = TARGET)) {
+                // The suite's round glass icon button: Material's 48 dp target and 24 dp icon. One tick: BoldIconButton's own.
+                BoldIconButton(onClick = onSettings) {
                     Icon(AppIcons.Settings, contentDescription = settingsLabel)
                 }
             } else {
-                Spacer(Modifier.size(TARGET))
+                Spacer(modifier = Modifier.minimumInteractiveComponentSize())
             }
         }
-        // The alarm, alone on the left; it opens what the time opens.
-        if (alarm != null) {
-            Row(
-                Modifier.padding(top = 4.dp).tap(clockTap, alarmLabel, zone, openClock),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(AppIcons.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(alarm, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 6.dp))
+        ExpandedContent(
+            minHeight = minHeight,
+            date = {
+                // One tap for the date lines, on the words only: Gregorian, Hijri or both as the setting says, the special day after the Hijri line.
+                Column(Modifier.tap(shown && calendarOpens, dateLabel, zone, openCalendar)) {
+                    if (dateMode != DateMode.HIJRI) {
+                        VariableDayDate(currentTime, locale, hijri = false, special = null)
+                    }
+                    if (dateMode != DateMode.GREGORIAN) {
+                        VariableDayDate(currentTime, locale, hijri = true, special = specialText)
+                    }
+                }
+            }
+        ) {
+            SystemIconContainer(minHeight) {
+                // StatusIcons: the next alarm's icon, its time as its words (it opens what the time opens), then the phone's mode.
+                alarm?.let { words ->
+                    Box(Modifier.tap(clockTap, alarmLabel, CircleShape, openClock), contentAlignment = Alignment.Center) {
+                        Icon(AppIcons.Alarm, contentDescription = words)
+                    }
+                }
+                mode?.let { (icon, words) ->
+                    Box(Modifier.tap(shown && modeOpens, modeLabel, CircleShape) {
+                        haptics.tick()
+                        launchAction(context, SOUND_SETTINGS_INTENT, null)
+                        onLaunched()
+                    }, contentAlignment = Alignment.Center) {
+                        Icon(icon, contentDescription = words)
+                    }
+                }
+                // BatteryIcon, in MODE_ESTIMATE. It takes the room the status icons leave (StatusIcons' weight(1f, fill = false) the other way round:
+                // the alarm and the mode are measured first, the estimate yields first).
+                battery?.let {
+                    BatteryPill(it, locale, Modifier.weight(1f, fill = false).tap(shown && batteryOpens, batteryLabel, zone, openBattery))
+                }
             }
         }
         // The capsules fill the width with equal weights, only the ones with something to show; no row at all when there is none.
@@ -385,16 +481,16 @@ fun PanelHeader(
         val showMissed = missed > 0 && dialerName != null
         val showUnread = unread > 0 && messagesName != null
         if (showMissed || showUnread) {
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (showMissed && dialerName != null) {
                     Capsule(stringResource(R.string.header_missed_calls, missed), shown, Modifier.weight(1f), onClick = { haptics.tick(); onOpen(dialerName) }) {
-                        Icon(AppIcons.PhoneMissed, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                        Icon(AppIcons.PhoneMissed, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                         Text(countText(missed), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 6.dp))
                     }
                 }
                 if (showUnread && messagesName != null) {
                     Capsule(stringResource(R.string.header_unread_sms, unread), shown, Modifier.weight(1f), onClick = { haptics.tick(); onOpen(messagesName) }) {
-                        Icon(AppIcons.Sms, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Icon(AppIcons.Sms, contentDescription = null)
                         Text(countText(unread), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 6.dp))
                     }
                 }
@@ -412,18 +508,18 @@ private fun fillEdge(density: androidx.compose.ui.unit.Density, width: Float, pe
 // 99+ past two digits, so a capsule never grows with a long count.
 private fun countText(count: Int): String = if (count > 99) "99+" else count.toString()
 
-// One glass capsule of the row: the pane the app uses for what is tapped (ZoneSurface in a circle shape, a stadium), at least 44 dp high and as
-// tall as its words need. It answers a tap only while the header is shown ([enabled]); otherwise it is a plain box of the same size, which takes
-// no touch (a Material Surface, even without a click, swallows the touches over it).
+// One glass capsule of the row: the pane the app uses for what is tapped (ZoneSurface in a circle shape, a stadium), Material's 48 dp target at
+// least and as tall as its words need. It answers a tap only while the header is shown ([enabled]); otherwise it is a plain box of the same
+// least size, which takes no touch (a Material Surface, even without a click, swallows the touches over it).
 @Composable
 private fun Capsule(description: String, enabled: Boolean, modifier: Modifier, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
-    val inner = Modifier.fillMaxWidth().heightIn(min = TARGET).padding(horizontal = 12.dp, vertical = 8.dp)
+    val inner = Modifier.fillMaxWidth().minimumInteractiveComponentSize().padding(horizontal = 12.dp, vertical = 8.dp)
     if (!enabled) {
-        Box(modifier.heightIn(min = TARGET))
+        Box(modifier.minimumInteractiveComponentSize())
         return
     }
     ZoneSurface(
-        modifier = modifier.heightIn(min = TARGET).semantics { contentDescription = description },
+        modifier = modifier.minimumInteractiveComponentSize().semantics { contentDescription = description },
         shape = CircleShape,
         onClick = onClick
     ) {
@@ -432,30 +528,37 @@ private fun Capsule(description: String, enabled: Boolean, modifier: Modifier, o
 }
 
 /**
- * The battery, large, as iOS draws it: a rounded body about 66 by 32 dp with an outline in onSurface and a small nub at the end, the fill as wide as the
- * level over a faint track, the number inside. Charging: a bolt before it and the fill green; else the battery saver is yellow; else 20 % or less is
- * the error colour; else onSurface. The body is a minimum size: it grows with the number's font.
+ * The battery, as SystemUI's unified battery draws it (BatteryMeterView with newStatusBarIcons, updatePercentText): the percent inside a rounded
+ * body with a small nub at its end, the fill as wide as the level over a faint track, and in MODE_ESTIMATE the estimate in a text after it. The
+ * colours are the theme's roles, each fill with its own on-colour for the number: primary while charging (the bolt before it too), tertiary in
+ * battery saver, error at 20 % or less (BatteryMeterView's mLevel <= 20), else onSurface; the outline onSurface. The body is a minimum size, as
+ * tall as a 24 dp icon: it grows with the number's font.
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/src/com/android/systemui/battery/BatteryMeterView.java#updatePercentText
+ * Changes: BatteryMeterView's estimate is the discharge one (its BatteryEstimateFetcher, which only SystemUI may ask), none while charging; an
+ * app has BatteryManager.computeChargeTimeRemaining, so here the estimate is the time to full while charging, and none otherwise.
  */
 @Composable
 private fun BatteryPill(battery: BatteryState, locale: java.util.Locale, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    val fill = when {
-        battery.charging -> ChargingGreen
-        battery.saver -> SaverYellow
-        battery.percent <= 20 -> colors.error
-        else -> colors.onSurface
-    }
-    // The number on the fill: dark on green and yellow, the surface on onSurface, onError on the error colour.
-    val onFill = when (fill) {
-        colors.onSurface -> colors.surface
-        colors.error -> colors.onError
-        else -> Color.Black
+    val (fill, onFill) = when {
+        battery.charging -> colors.primary to colors.onPrimary
+        battery.saver -> colors.tertiary to colors.onTertiary
+        battery.percent <= 20 -> colors.error to colors.onError
+        else -> colors.onSurface to colors.surface
     }
     val outline = colors.onSurface
     val track = outline.copy(alpha = 0.25f)
     val corner = MaterialTheme.shapes.medium.topStart
     val label = NumberFormat.getIntegerInstance(locale).format(battery.percent)
-    val numberStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+    val numberStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+    // mEstimateText, shown in MODE_ESTIMATE (getBatteryMode of the expanded header): the time to full while charging, Charged once full.
+    val estimateText = when {
+        getBatteryMode(hasCenterCutout = false, QS_EXPANDED_FRACTION) != MODE_ESTIMATE -> null
+        !battery.charging -> null
+        battery.charged || battery.percent >= 100 -> stringResource(R.string.header_charged)
+        battery.remainingMs > 0L -> stringResource(R.string.header_time_left, GlanceDate.duration(battery.remainingMs, locale))
+        else -> null
+    }
     val description = stringResource(
         when {
             battery.charging -> R.string.header_battery_charging
@@ -465,11 +568,11 @@ private fun BatteryPill(battery: BatteryState, locale: java.util.Locale, modifie
         battery.percent
     )
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.semantics { contentDescription = description }) {
-        if (battery.charging) Icon(AppIcons.Bolt, contentDescription = null, tint = ChargingGreen, modifier = Modifier.size(24.dp))
+        if (battery.charging) Icon(AppIcons.Bolt, contentDescription = null, tint = colors.primary)
         Box(
             Modifier
-                .widthIn(min = 66.dp)
-                .heightIn(min = 32.dp)
+                .widthIn(min = 48.dp)
+                .heightIn(min = 24.dp)
                 .drawBehind {
                     val stroke = 2.dp.toPx()
                     val inset = 3.dp.toPx()
@@ -503,6 +606,178 @@ private fun BatteryPill(battery: BatteryState, locale: java.util.Locale, modifie
                 contentAlignment = Alignment.Center
             ) { Text(label, style = numberStyle, color = onFill) }
         }
-        Box(Modifier.padding(start = 2.dp).size(width = 4.dp, height = 11.dp).background(outline, CircleShape))
+        Box(Modifier.padding(start = 2.dp).size(width = 3.dp, height = 8.dp).background(outline, CircleShape))
+        // The estimate takes the room left after the bolt, the body and its nub, on one line, and is placed only when it fits there, as
+        // VariableDayDate places its text (https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/VariableDayDate.kt#VariableDayDate):
+        // at a large font beside the date's shorter text it gives way, the battery and the date stay whole.
+        estimateText?.let { mEstimateText ->
+            Layout(
+                content = {
+                    Text(
+                        text = mEstimateText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                },
+                modifier = Modifier.weight(1f, fill = false),
+            ) { measureables, constraints ->
+                check(measureables.size == 1)
+
+                val placeable = measureables[0].measure(constraints.copy(minWidth = 0))
+
+                // If width < maxWidth (and not <=), we can assume that the text fits.
+                if (placeable.width < constraints.maxWidth && placeable.height <= constraints.maxHeight) {
+                    layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+                } else {
+                    layout(0, 0) {}
+                }
+            }
+        }
     }
+}
+
+/**
+ * SystemUI's VariableDayDate: a Layout of the longer and the shorter date texts that places the one that fits, as VariableDateView switches its
+ * pattern. The choice is maybeChangeFormat's (above), on each text's width on one line (its max intrinsic width, the measure of
+ * StaticLayout.getDesiredWidth), and the texts are this header's: [currentTime] in the Gregorian calendar or, [hijri], in Umm al-Qura, the day's
+ * [special] name after it in tertiary.
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/VariableDayDate.kt#VariableDayDate
+ * Changes: its least width (minIntrinsicWidth) is the shorter text on one line and its widest (maxIntrinsicWidth) the longer one, so
+ * [ExpandedContent] keeps that room for it and the date never wraps nor disappears (SystemUI places nothing when neither fits); the colour is the
+ * content colour (SystemUI's shadeHeaderText is white over its own scrim); the texts come from the patterns, not a view model.
+ */
+@Composable
+private fun VariableDayDate(currentTime: Date, locale: Locale, hijri: Boolean, special: String?, modifier: Modifier = Modifier) {
+    val longerPattern = if (hijri) HIJRI_LONGER_PATTERN else GREGORIAN_LONGER_PATTERN
+    val shorterPattern = if (hijri) HIJRI_SHORTER_PATTERN else GREGORIAN_SHORTER_PATTERN
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val calendar = remember(locale, hijri) {
+        if (hijri) GlanceDate.hijriCalendar(currentTime.time, locale) else GregorianCalendar(ULocale.forLocale(locale))
+    }
+    val dateText = { pattern: String ->
+        buildAnnotatedString {
+            append(getTextForFormat(currentTime, getFormatFromPattern(pattern, calendar, locale)))
+            if (special != null) {
+                append(", ")
+                withStyle(SpanStyle(color = tertiary)) { append(special) }
+            }
+        }
+    }
+    val longerText = remember(currentTime, calendar, special, tertiary) { dateText(longerPattern) }
+    val shorterText = remember(currentTime, calendar, special, tertiary) { dateText(shorterPattern) }
+
+    // A MultiContentMeasurePolicy with its own intrinsic widths (the interface's defaults measure the longer text's words)
+    // (https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/ui/ui/src/commonMain/kotlin/androidx/compose/ui/layout/MultiContentMeasurePolicy.kt#MultiContentMeasurePolicy).
+    // not ported: minIntrinsicHeight (the interface's default kept), maxIntrinsicHeight (the interface's default kept)
+    val measurePolicy = remember(longerPattern, shorterPattern) {
+        object : MultiContentMeasurePolicy {
+            override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
+                val measureables = measurables
+                check(measureables.size == 2)
+                check(measureables[0].size == 1)
+                check(measureables[1].size == 1)
+
+                val longerMeasurable = measureables[0][0]
+                val shorterMeasurable = measureables[1][0]
+
+                val datePattern =
+                    maybeChangeFormat(
+                        constraints.maxWidth,
+                        longerPattern,
+                        shorterPattern,
+                        getTextForPattern = { pattern -> if (pattern == longerPattern) longerMeasurable else shorterMeasurable },
+                        getDesiredWidthForText = { measurable -> measurable.maxIntrinsicWidth(constraints.maxHeight).toFloat() },
+                    )
+                val placeable = (if (datePattern == longerPattern) longerMeasurable else shorterMeasurable).measure(constraints)
+
+                return layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+            }
+
+            // The least: the shorter text on one line; the widest: the longer one.
+            override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<List<IntrinsicMeasurable>>, height: Int): Int =
+                measurables[1][0].maxIntrinsicWidth(height)
+
+            override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<List<IntrinsicMeasurable>>, height: Int): Int =
+                measurables[0][0].maxIntrinsicWidth(height)
+        }
+    }
+
+    Layout(
+        contents =
+            listOf(
+                {
+                    Text(
+                        text = longerText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                    )
+                },
+                {
+                    Text(
+                        text = shorterText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                    )
+                },
+            ),
+        modifier = modifier,
+        measurePolicy = measurePolicy,
+    )
+}
+
+/**
+ * The row under the clock, ExpandedShadeHeader's Row (Elements.ExpandedContent): the date at the start, the SystemIconContainer at the end, as
+ * qs_header.xml's qs_header_constraint lays out date and shade_header_system_icons (the date wrap_content and singleLine, the system icons "0dp,
+ * constraintWidth_default wrap" from the date's end to the parent's end: as wide as its icons, never over the date). Both measured in one Layout,
+ * as VariableDayDate measures its texts: the date's least width is kept first (its shorter texts on one line, its minIntrinsicWidth), the system
+ * icons take what they need of the rest, then the date has all that is left, where maybeChangeFormat picks the longer text when it fits. Both
+ * centred on the row, which is [minHeight] at least (CollapsedHeight).
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeHeader.kt#ExpandedShadeHeader
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/res/xml/qs_header.xml#qs_header_constraint
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/VariableDayDate.kt#VariableDayDate
+ * Changes: the system icons are measured before the date's pattern is chosen (ExpandedShadeHeader caps the date with widthIn(max = 90.dp) and a
+ * Spacer of weight 1f instead), so the longer date shows only where the icons leave it room.
+ * not ported: ExpandedShadeHeader (its body is PanelHeader's)
+ */
+@Composable
+private fun ExpandedContent(minHeight: Dp, date: @Composable () -> Unit, modifier: Modifier = Modifier, systemIcons: @Composable () -> Unit) {
+    Layout(
+        contents = listOf(date, systemIcons),
+        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = minHeight),
+    ) { measureables, constraints ->
+        check(measureables.size == 2)
+        check(measureables[0].size == 1)
+        check(measureables[1].size == 1)
+
+        val dateMeasurable = measureables[0][0]
+        val systemIconsMeasurable = measureables[1][0]
+
+        val width = constraints.maxWidth
+        val dateMinWidth = dateMeasurable.minIntrinsicWidth(constraints.maxHeight)
+        val systemIconsPlaceable = systemIconsMeasurable.measure(Constraints(maxWidth = maxOf(0, width - dateMinWidth), maxHeight = constraints.maxHeight))
+        val datePlaceable = dateMeasurable.measure(Constraints(maxWidth = width - systemIconsPlaceable.width, maxHeight = constraints.maxHeight))
+
+        val height = maxOf(constraints.minHeight, datePlaceable.height, systemIconsPlaceable.height)
+        layout(width, height) {
+            datePlaceable.placeRelative(0, (height - datePlaceable.height) / 2)
+            systemIconsPlaceable.placeRelative(width - systemIconsPlaceable.width, (height - systemIconsPlaceable.height) / 2)
+        }
+    }
+}
+
+/**
+ * SystemUI's SystemIconContainer: the row of the status icons and the battery, as high as the header's row, its items centred on it.
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeHeader.kt#SystemIconContainer
+ * Changes: its height is a least one ([minHeight]), and the icons keep their own 48 dp targets, so it takes no vertical padding.
+ * not ported: viewModel, isClickable, interactionSource and the hover background (ExpandedShadeHeader passes isClickable = false; each icon here
+ * answers its own tap).
+ */
+@Composable
+private fun SystemIconContainer(minHeight: Dp, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier = modifier.defaultMinSize(minHeight = minHeight),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
 }

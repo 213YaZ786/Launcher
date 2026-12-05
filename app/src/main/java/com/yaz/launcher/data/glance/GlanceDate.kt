@@ -1,10 +1,8 @@
 package com.yaz.launcher.data.glance
 
 // The header's date and time, formatted from the locale by Android's own formatters:
-// - The Gregorian line: android.text.format.DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM")
-//   (https://developer.android.com/reference/android/text/format/DateFormat#getBestDateTimePattern(java.util.Locale,%20java.lang.String)).
-// - The Hijri line: android.icu.util.IslamicCalendar in its Umm al-Qura calculation, formatted by android.icu.text.DateFormat.getInstanceForSkeleton
-//   with the skeleton "dMMMMy" (no weekday)
+// - The date lines: PanelHeader's VariableDayDate, a skeleton through android.icu.text.DateFormat.getInstanceForSkeleton, the Hijri one in
+//   android.icu.util.IslamicCalendar's Umm al-Qura calculation (hijriCalendar here)
 //   (https://developer.android.com/reference/android/icu/util/IslamicCalendar and
 //   https://developer.android.com/reference/android/icu/text/DateFormat#getInstanceForSkeleton(android.icu.util.Calendar,%20java.lang.String,%20java.util.Locale)).
 // - Durations: android.icu.text.MeasureFormat, localised and narrow
@@ -28,22 +26,12 @@ data class SpecialDay(@StringRes val name: Int, val number: Int = 0)
 
 object GlanceDate {
 
-    /** "Tuesday 3 February", the Gregorian line. */
-    fun gregorian(now: Long, locale: Locale): String =
-        SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM"), locale).format(Date(now))
-
-    // The Umm al-Qura calendar of the locale, set to [now].
-    private fun hijriCalendar(now: Long, locale: Locale): IslamicCalendar =
+    /** The Umm al-Qura calendar of the locale, set to [now]: the header's Hijri line is formatted in it (PanelHeader's VariableDayDate). */
+    fun hijriCalendar(now: Long, locale: Locale): IslamicCalendar =
         IslamicCalendar(ULocale.forLocale(locale)).apply {
             setCalculationType(IslamicCalendar.CalculationType.ISLAMIC_UMALQURA)
             timeInMillis = now
         }
-
-    /** "14 Rajab 1448", the Hijri line, without the weekday. */
-    fun hijri(now: Long, locale: Locale): String {
-        val calendar = hijriCalendar(now, locale)
-        return android.icu.text.DateFormat.getInstanceForSkeleton(calendar, "dMMMMy", locale).format(Date(now))
-    }
 
     /**
      * The special Hijri day, from the same calendar: 1 Muharram the Islamic New Year, 10 Muharram Ashura, 1 Shawwal Eid al-Fitr, 9 Dhu al-Hijjah the

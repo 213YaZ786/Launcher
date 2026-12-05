@@ -1,8 +1,8 @@
 package com.yaz.launcher.data.glance
 
 // What the panels' header reads: the clock, the battery, the next alarm, the ringer and Do not disturb, and the apps behind the missed calls and the
-// unread messages. Nothing runs unless the header is shown ([active] is false otherwise): the clock ticks, the receivers are registered, and all of it
-// stops with the header, the lifecycle's STARTED state included (no background work).
+// unread messages. Nothing runs unless [active]: the header passes the home's STARTED state to the receivers (so its rows are read before a panel
+// opens and none arrives once it is shown) and the header shown to the clock; all of it stops with the home's ON_STOP (no background work).
 // Sources, AOSP SystemUI (LineageOS android_frameworks_base, Apache-2.0, lineage-22.2), the status bar's own readers:
 // - BatteryControllerImpl.onReceive: the level is 100 * EXTRA_LEVEL / EXTRA_SCALE, charging is plugged (EXTRA_PLUGGED) with a status of CHARGING or
 //   FULL, charged is BATTERY_STATUS_FULL, and the battery saver is PowerManager.isPowerSaveMode, refreshed on ACTION_POWER_SAVE_MODE_CHANGED
@@ -67,6 +67,19 @@ fun readBattery(context: Context, intent: Intent): BatteryState {
 }
 
 /**
+ * The battery now, without a receiver: "Because it's a sticky intent, you don't need to register a BroadcastReceiver", registerReceiver(null,
+ * ifilter) gives the last ACTION_BATTERY_CHANGED (Monitor the battery level and charging state), read as BatteryControllerImpl reads it.
+ * https://developer.android.com/training/monitoring-device-state/battery-monitoring#L9236-L9248
+ * Changes: the flag RECEIVER_NOT_EXPORTED, as this file's receivers register.
+ */
+fun batteryStatus(context: Context): BatteryState? {
+    val batteryStatus: Intent? = IntentFilter(Intent.ACTION_BATTERY_CHANGED).let { ifilter ->
+        context.registerReceiver(null, ifilter, Context.RECEIVER_NOT_EXPORTED)
+    }
+    return batteryStatus?.let { readBattery(context, it) }
+}
+
+/**
  * PhoneStatusBarPolicy.updateVolumeZen and updateAlarm: Do not disturb, else the ringer's mode, and the next alarm clock within a day. The alarm's
  * showIntent is kept beside its time, as ShadeHeaderController's nextAlarmCallback keeps nextAlarm?.showIntent in nextAlarmIntent
  * (https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.0/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt#nextAlarmIntent).
@@ -123,7 +136,8 @@ private const val INSPECTION_NOW = 1_793_543_527_000L
 @Composable
 fun rememberBattery(active: Boolean): State<BatteryState?> {
     val context = LocalContext.current
-    val state = remember { mutableStateOf<BatteryState?>(null) }
+    // The first value is there as the header composes, so its first measure already has the battery.
+    val state = remember(active) { mutableStateOf(if (active) batteryStatus(context) else null) }
     DisposableEffect(active) {
         var receiver: BroadcastReceiver? = null
         if (active) {
@@ -153,7 +167,8 @@ fun rememberBattery(active: Boolean): State<BatteryState?> {
 @Composable
 fun rememberPhone(active: Boolean): State<PhoneStatus> {
     val context = LocalContext.current
-    val state = remember { mutableStateOf(PhoneStatus()) }
+    // Read as the header composes (PhoneStatusBarPolicy's updateVolumeZen and updateAlarm at its init), so its first measure has the alarm and the mode.
+    val state = remember(active) { mutableStateOf(if (active) readPhone(context) else PhoneStatus()) }
     DisposableEffect(active) {
         var receiver: BroadcastReceiver? = null
         if (active) {

@@ -10,10 +10,17 @@ package com.yaz.launcher
 // Home opening from the guide's Start (frames of the reveal). Settings' dialogs and every long press menu over their real screen, the whole
 // screen taken with its windows.
 // The home is the wallpaper: a plain gradient stands for it here.
+import android.app.AlarmManager
 import android.app.AppOpsManager
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.role.RoleManager
 import android.content.Intent
+import android.media.AudioManager
+import android.os.BatteryManager
+import android.os.PowerManager
+import android.provider.AlarmClock
+import android.telecom.TelecomManager
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -71,7 +78,10 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.yaz.launcher.data.apps.AppActions
 import com.yaz.launcher.data.apps.LauncherState
+import com.yaz.launcher.data.notify.DotKey
 import com.yaz.launcher.data.notify.NotificationDots
+import com.yaz.launcher.data.notify.NotificationKeyData
+import com.yaz.launcher.data.settings.DateMode
 import com.yaz.launcher.data.settings.IconShape
 import com.yaz.launcher.data.settings.PanelKind
 import com.yaz.launcher.data.settings.PinnedActivity
@@ -107,6 +117,7 @@ import org.koin.core.context.stopKoin
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowTelephony
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(AndroidJUnit4::class)
@@ -128,8 +139,12 @@ class LauncherScreenshotTest {
         }
     }
 
+    // NotificationDots is the process's own: the header's counts are emptied after each test, as the listener's full refresh empties them.
     @After
-    fun stopKoinAgain() = stopKoin()
+    fun stopKoinAgain() {
+        stopKoin()
+        NotificationDots.onNotificationFullRefresh(emptyList())
+    }
 
     // Now in Android's DefaultTestDevices, phone and tablet, by Robolectric's qualifiers.
     private val devices = listOf(
@@ -397,6 +412,107 @@ class LauncherScreenshotTest {
     @Test
     fun recentsEmpty() = captureMultiDevice("recents_empty") {
         Wallpaper { HomeContent(Fixtures.noRecents, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM) }
+    }
+
+    // ---- The panels' header (PanelHeader, laid out as SystemUI's ExpandedShadeHeader), drawn through the home's own root over the open Apps
+    // panel, with what the system tells it set through Robolectric's shadows (ShadowBatteryManager, ShadowPowerManager, ShadowAlarmManager,
+    // ShadowAudioManager, ShadowTelecomManager, ShadowTelephony.ShadowSms), as a phone would give it: the battery's sticky ACTION_BATTERY_CHANGED,
+    // its time to full, the battery saver, the next alarm clock, the ringer, the default phone and messages apps, and the counts NotificationDots
+    // publishes.
+
+    private val dialerApp = "com.yaz.dialer"
+    private val messagesApp = "com.yaz.sms"
+
+    private fun headerData(level: Int, charging: Boolean, saver: Boolean = false, alarm: Boolean = false, vibrate: Boolean = false, counts: Boolean = false) {
+        val context = RuntimeEnvironment.getApplication()
+        val status = if (charging) BatteryManager.BATTERY_STATUS_CHARGING else BatteryManager.BATTERY_STATUS_DISCHARGING
+        @Suppress("DEPRECATION")
+        context.sendStickyBroadcast(
+            Intent(Intent.ACTION_BATTERY_CHANGED)
+                .putExtra(BatteryManager.EXTRA_LEVEL, level)
+                .putExtra(BatteryManager.EXTRA_SCALE, 100)
+                .putExtra(BatteryManager.EXTRA_STATUS, status)
+                .putExtra(BatteryManager.EXTRA_PLUGGED, if (charging) BatteryManager.BATTERY_PLUGGED_AC else 0)
+        )
+        shadowOf(context.getSystemService(BatteryManager::class.java)).setChargeTimeRemaining(70 * 60_000L)
+        shadowOf(context.getSystemService(PowerManager::class.java)).setIsPowerSaveMode(saver)
+        if (alarm) {
+            val showIntent = PendingIntent.getActivity(context, 0, Intent(AlarmClock.ACTION_SHOW_ALARMS), PendingIntent.FLAG_IMMUTABLE)
+            context.getSystemService(AlarmManager::class.java).setAlarmClock(
+                AlarmManager.AlarmClockInfo(System.currentTimeMillis() + 6 * 60 * 60_000L, showIntent),
+                PendingIntent.getBroadcast(context, 0, Intent("alarm").setPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE)
+            )
+        }
+        if (vibrate) context.getSystemService(AudioManager::class.java).ringerMode = AudioManager.RINGER_MODE_VIBRATE
+        if (counts) {
+            shadowOf(context.getSystemService(TelecomManager::class.java)).setDefaultDialerPackage(dialerApp)
+            ShadowTelephony.ShadowSms.setDefaultSmsPackage(messagesApp)
+            NotificationDots.onNotificationPosted(DotKey(dialerApp, Process.myUserHandle()), NotificationKeyData("missed", 2))
+            NotificationDots.onNotificationPosted(DotKey(messagesApp, Process.myUserHandle()), NotificationKeyData("unread", 5))
+        }
+    }
+
+    // The header over the Apps panel on the right, in the date mode given.
+    @Composable
+    private fun HeaderOverApps(dateMode: DateMode = DateMode.BOTH) {
+        Wallpaper { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT, dateMode = dateMode) }
+    }
+
+    // One picture, the phone by day, of the header in one state ([qualifiers] and [fontScale] for the narrow phone at 200 %).
+    private fun headerPicture(name: String, qualifiers: String = devices.first().second, fontScale: Float = 1f, body: @Composable () -> Unit) {
+        val savedFontScale = RuntimeEnvironment.getFontScale()
+        try {
+            RuntimeEnvironment.setFontScale(fontScale)
+            captureForDevice(qualifiers, "src/test/screenshots/$name.png", false, false, false, false, {}, body)
+        } finally {
+            if (RuntimeEnvironment.getFontScale() != savedFontScale) RuntimeEnvironment.setFontScale(savedFontScale)
+        }
+    }
+
+    // Charging with its time to full, an alarm, the phone on vibrate, a missed call and unread messages, both calendars: every variant.
+    @Test
+    fun header() {
+        headerData(level = 76, charging = true, alarm = true, vibrate = true, counts = true)
+        captureMultiDevice("header") { HeaderOverApps() }
+    }
+
+    @Test
+    fun headerRightToLeft() {
+        headerData(level = 76, charging = true, alarm = true, vibrate = true, counts = true)
+        captureMultiDevice("header_rtl", rtl = true) { HeaderOverApps() }
+    }
+
+    // Each date mode, the battery alone.
+    @Test
+    fun headerGregorian() {
+        headerData(level = 64, charging = false)
+        headerPicture("header_gregorian_phone_light") { HeaderOverApps(DateMode.GREGORIAN) }
+    }
+
+    @Test
+    fun headerHijri() {
+        headerData(level = 64, charging = false)
+        headerPicture("header_hijri_phone_light") { HeaderOverApps(DateMode.HIJRI) }
+    }
+
+    // The battery saver, then 20 % or less.
+    @Test
+    fun headerSaver() {
+        headerData(level = 45, charging = false, saver = true)
+        headerPicture("header_saver_phone_light") { HeaderOverApps() }
+    }
+
+    @Test
+    fun headerLow() {
+        headerData(level = 12, charging = false)
+        headerPicture("header_low_phone_light") { HeaderOverApps() }
+    }
+
+    // A long date in a narrow row: the narrowest phone at 200 %, charging, with an alarm and the ringer's mode, takes the shorter patterns.
+    @Test
+    fun headerShortDate() {
+        headerData(level = 76, charging = true, alarm = true, vibrate = true)
+        headerPicture("header_short_date_narrow_font200", qualifiers = edges[1].second, fontScale = 2f) { HeaderOverApps() }
     }
 
     // ---- Settings, the real screen over the default settings (the store reads an empty files folder), drawn through SettingsActivity's own
