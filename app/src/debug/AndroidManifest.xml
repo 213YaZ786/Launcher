@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Debug builds only: the debug Store is a separate package, invisible without its own line (StoreLink's header, update kit). -->
+<!-- Debug builds only: the debug Store is a separate package, invisible without its own line, and its door stands behind its own
+     permission, ${applicationId}.permission.DOOR in Store's manifest (core/update/StoreLink.kt's header):
+     https://github.com/213YaZ786/Store/blob/main/app/src/main/AndroidManifest.xml#DOOR -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="com.yaz.store.debug.permission.DOOR" />
     <queries>
         <package android:name="com.yaz.store.debug" />
     </queries>

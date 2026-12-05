@@ -304,10 +304,28 @@ object AppActions {
         return startIntentSender(context, sender)
     }
 
-    // SystemApiWrapper's StartActivityParams: no result wanted (requireActivityResult = false), the options that let the sender start in the background.
+    /**
+     * Utilities.allowBGLaunch, "Utility method to allow background activity launch for the provided activity options"
+     * (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/Utilities.java#allowBGLaunch):
+     * Trebuchet's MODE_BACKGROUND_ACTIVITY_START_ALLOWED from Android 14 (ATLEAST_U) to Android 15. From Android 16 that mode is deprecated for
+     * MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE, "background activity start privileges only when the app has a visible window"
+     * (https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.1/core/java/android/app/ActivityOptions.java#L120-L167), set
+     * there instead. Every launch through it leaves the home activity while it is shown, so nothing is lost.
+     */
+    @Suppress("DEPRECATION")
+    fun allowBGLaunch(options: ActivityOptions): ActivityOptions {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            options.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            options.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+        }
+        return options
+    }
+
+    // SystemApiWrapper's StartActivityParams: no result wanted (requireActivityResult = false), the options that let the sender start in the background
+    // (allowBGLaunch's).
     private fun startIntentSender(context: Context, sender: IntentSender): Boolean = try {
-        val options = ActivityOptions.makeBasic()
-            .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+        val options = allowBGLaunch(ActivityOptions.makeBasic())
         context.startIntentSender(sender, null, 0, 0, 0, options.toBundle())
         true
     } catch (_: IntentSender.SendIntentException) {

@@ -110,6 +110,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import com.yaz.launcher.R
+import com.yaz.launcher.data.apps.AppActions
 import com.yaz.launcher.data.glance.BatteryState
 import com.yaz.launcher.data.glance.GlanceDate
 import com.yaz.launcher.data.glance.PhoneMode
@@ -158,15 +159,9 @@ private fun getOpenCalendarIntent(): Intent =
         ).build(),
     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
 
-// Trebuchet's Utilities.allowBGLaunch: the options let the launch start from the background on Android 14 and later
-// (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/Utilities.java#allowBGLaunch).
-// Trebuchet's ATLEAST_U is Build.VERSION.SDK_INT >= UPSIDE_DOWN_CAKE.
-private fun allowBGLaunch(options: ActivityOptions): ActivityOptions {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        options.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-    }
-    return options
-}
+// Trebuchet's Utilities.allowBGLaunch (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/Utilities.java#allowBGLaunch)
+// is AppActions.allowBGLaunch, shared with the private space's intent senders: Android 14 and 15 its mode, Android 16 and later starts only
+// while the home is visible (the header is drawn only while a panel is open).
 
 // The body of BcSmartSpaceUtil.setOnClickListener's click (an Intent through startActivity, else a PendingIntent through send with the options of
 // allowBGLaunch, all in runCatching)
@@ -177,7 +172,7 @@ private fun allowBGLaunch(options: ActivityOptions): ActivityOptions {
 // https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.0/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt#launchClockActivity):
 // ours is PanelHeader's onLaunched, which HomeScreen's panelActions-style close() answers.
 private fun launchAction(context: Context, intent: Intent?, pendingIntent: PendingIntent?) {
-    val options = allowBGLaunch(ActivityOptions.makeBasic())
+    val options = AppActions.allowBGLaunch(ActivityOptions.makeBasic())
     runCatching {
         if (intent != null) {
             context.startActivity(intent)
