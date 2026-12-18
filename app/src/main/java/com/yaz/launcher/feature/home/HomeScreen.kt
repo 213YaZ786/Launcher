@@ -74,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -687,7 +688,10 @@ fun HomeContent(
     val progress: () -> Float = { maxOf(leftProgress(), rightProgress(), bottomProgress()) }
     // The bars' icons follow the wallpaper, and flip to the panel's theme as the panel nears its open end (ScrimView.updateSysUiColors,
     // AllAppsTransitionController.setProgress), not as it starts to open.
-    HomeSystemBars(allAppsProgress = progress, navBarScrimHeight = insets?.bottom ?: WindowInsets.navigationBars.getBottom(density), isMainColorDark = MaterialTheme.colorScheme.background.luminance() < 0.5f)
+    // navBarScrimHeight: LauncherAllAppsContainerView.computeNavBarScrimHeight, insets.getTappableElementInsets().bottom: 0 in gesture navigation,
+    // the bar's height with three buttons.
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/allapps/LauncherAllAppsContainerView.java#computeNavBarScrimHeight
+    HomeSystemBars(allAppsProgress = progress, navBarScrimHeight = insets?.bottom ?: WindowInsets.tappableElement.getBottom(density), isMainColorDark = MaterialTheme.colorScheme.background.luminance() < 0.5f)
     // SysUiScrim.onInsetsChanged, and the hide of its constructor: the wallpaper's dark text. The window's insets as the device has them: a phone
     // on its side has the vertical bar layout, a tablet (smallest width 600 dp) its taskbar.
     val mHideSysUiScrim = supportsDarkText(LocalWallpaperColorHints.current)

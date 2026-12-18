@@ -65,4 +65,22 @@ class BarsOverWallpaperTest {
         assertEquals(flag, setProgress(0f, 126, flag))
         assertEquals(0, setProgress(0f, 0, flag))
     }
+
+    // mNavScrimFlag and setProgress, with computeNavBarScrimHeight (the tappable element's bottom, 0 in gesture navigation):
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/allapps/AllAppsTransitionController.java#L197-L198
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/allapps/LauncherAllAppsContainerView.java#computeNavBarScrimHeight
+    @Test
+    fun theNavigationFlagCarriesNoStatusBit() {
+        val status = SystemUiController.FLAG_LIGHT_STATUS or SystemUiController.FLAG_DARK_STATUS
+        assertEquals(SystemUiController.FLAG_DARK_NAV, mNavScrimFlagOf(true))
+        assertEquals(SystemUiController.FLAG_LIGHT_NAV, mNavScrimFlagOf(false))
+        assertEquals(0, mNavScrimFlagOf(true) and status)
+        assertEquals(0, mNavScrimFlagOf(false) and status)
+    }
+
+    @Test
+    fun aGestureInsetLeavesTheNavigationBarAlone() {
+        assertEquals(0, setProgress(0f, 0, mNavScrimFlagOf(false)))
+        assertEquals(SystemUiController.FLAG_LIGHT_NAV, setProgress(0f, 126, mNavScrimFlagOf(false)))
+    }
 }

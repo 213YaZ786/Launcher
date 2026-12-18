@@ -457,18 +457,15 @@ data class HomeActions(
  * https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/Launcher.java#L590
  * The icons of the status and navigation bars: the base window state follows the wallpaper ([supportsDarkText]), and while a panel has a
  * scrim ([hasScrim], the panel out) UI_STATE_ALL_APPS gives the bars the panel's theme, mNavScrimFlag (a dark theme, [isMainColorDark], gets
- * FLAG_DARK_NAV, else FLAG_LIGHT_NAV), 0 when it closes. Differences: the status bar follows the nav bar's flag; the base state is put back
+ * FLAG_DARK_NAV, else FLAG_LIGHT_NAV), 0 when it closes. Differences: the base state is put back
  * to the theme on leaving the home screen; nothing without an activity (previews).
  */
 @Composable
 internal fun HomeSystemBars(allAppsProgress: () -> Float, navBarScrimHeight: Int, isMainColorDark: Boolean) {
     val systemUiController = LocalSystemUiController.current ?: return
     val wallpaperColorHints = LocalWallpaperColorHints.current
-    val mNavScrimFlag = if (isMainColorDark) {
-        SystemUiController.FLAG_DARK_NAV or SystemUiController.FLAG_DARK_STATUS
-    } else {
-        SystemUiController.FLAG_LIGHT_NAV or SystemUiController.FLAG_LIGHT_STATUS
-    }
+    // The navigation bar's flag alone: the status bar is ScrimView's (UI_STATE_SCRIM_VIEW, at 0.9).
+    val mNavScrimFlag = mNavScrimFlagOf(isMainColorDark)
     // [allAppsProgress] is the panel's opening (0 closed, 1 open): the scrim view's alpha, and 1 minus the model's AllAppsTransitionController
     // progress (0 open). The two flags change only when a threshold is crossed, so the bars do not recompose the home at each frame of a drag.
     val scrimViewFlags by remember(isMainColorDark) {
@@ -488,6 +485,13 @@ internal fun HomeSystemBars(allAppsProgress: () -> Float, navBarScrimHeight: Int
         onDispose { systemUiController.updateUiState(SystemUiController.UI_STATE_ALL_APPS, 0) }
     }
 }
+
+/**
+ * The constructor's mNavScrimFlag: `isMainColorDark ? FLAG_DARK_NAV : FLAG_LIGHT_NAV`, the navigation bar's flag alone.
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/allapps/AllAppsTransitionController.java#L197-L198
+ */
+internal fun mNavScrimFlagOf(isMainColorDark: Boolean): Int =
+    if (isMainColorDark) SystemUiController.FLAG_DARK_NAV else SystemUiController.FLAG_LIGHT_NAV
 
 private const val STATUS_BAR_COLOR_FORCE_UPDATE_THRESHOLD = 0.9f
 private const val NAV_BAR_COLOR_FORCE_UPDATE_THRESHOLD = 0.1f
