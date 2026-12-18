@@ -10,6 +10,12 @@ package com.yaz.launcher.feature.home
 // the app's shortcuts (Trebuchet's PopupPopulator, at most four, counted when the menu opens), Activities (sdex/ActivityManager), App info, Hide (Trebuchet's hidden apps,
 // https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/lineage/trust/HiddenAppsFilter.java) and Uninstall.
 import android.content.pm.ShortcutInfo
+import android.content.res.Configuration
+import android.util.Log
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.platform.LocalContext
+import com.yaz.launcher.ui.component.BoldButton
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -71,6 +77,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.yaz.launcher.ui.component.LoadingMark
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.takeOrElse
@@ -185,15 +192,25 @@ fun AppsPanel(
             // A slot holds the icon and the label's two lines, the room of the tallest name drawn (rememberLabelHeight), the parts summed in
             // pixels as the cell's paddings and the icon's size round them, so the label is given all of that room.
             val profileTitles = if (state.profiles.any { it.kind == ProfileKind.WORK || it.kind == ProfileKind.PRIVATE }) listOf(
-                stringResource(R.string.apps_work), stringResource(R.string.work_apps_paused_title), stringResource(R.string.apps_private),
+                stringResource(R.string.apps_work), stringResource(R.string.ps_container_lock_title), stringResource(R.string.apps_private),
                 stringResource(R.string.ps_container_settings), stringResource(R.string.ps_add_button_label)
             ) else emptyList()
-            val labelHeight = rememberLabelHeight(pinned.map { it.pin.label } + state.apps.map { it.label } + state.others.map { it.label } + profileTitles, label, columnWidth)
+            // An archived app's name starts with the cloud and a space (setTextWithArchivingIcon's "  " + text).
+            val labelHeight = rememberLabelHeight(
+                pinned.map { it.pin.label } + (state.apps + state.others).map { if (it.isInactiveArchive()) "  " + it.label else it.label } + profileTitles, label, columnWidth
+            )
             val rowHeight = with(density) { (CELL_PAD.roundToPx() * 2 + iconSize.roundToPx() + LABEL_GAP.roundToPx()).toDp() } + labelHeight
             val usable = maxHeight - TOP - lineHeight
             val rows = (usable / rowHeight).toInt().coerceAtLeast(1)
             // The work profile and the private space, each with its apps (an empty one still shows its title and button).
-            val profiles = state.profiles.filter { it.kind == ProfileKind.WORK || it.kind == ProfileKind.PRIVATE }
+            // AlphabeticalAppsList.addPrivateSpaceItems: `!isPrivateSpaceHidden() && !mPrivateApps.isEmpty()` adds the private space's header. Here the
+            // locked space's apps are not listed (LockedPrivate), so what the list does not know stays shown while the state is not STATE_ENABLED: only an
+            // unlocked private space with no app has no header (nor Install apps button).
+            // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/allapps/AlphabeticalAppsList.java#L364-L385)
+            val profiles = state.profiles.filter { profile ->
+                (profile.kind == ProfileKind.WORK) || (profile.kind == ProfileKind.PRIVATE &&
+                    (UserProfileManager.getCurrentState(profile, state.profileStates) != UserProfileManager.STATE_ENABLED || state.others.any { it.userSerial == profile.serial }))
+            }
             // WorkProfileManager.shouldShowWorkApps: the work apps of a profile in STATE_DISABLED are not listed (addWorkItems adds the disabled card
             // instead: the tile says so, see ProfileCell). The private space keeps its own rule, its apps leave the model's list while it is locked.
             // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/allapps/WorkProfileManager.java#shouldShowWorkApps)
@@ -211,9 +228,12 @@ fun AppsPanel(
             val placed = pinned.size + state.apps.size
             // At least two rows, so a title and its button fit in a short list. The empty cells that start each block in a new column
             // are not counted: they only fill what is left of a column.
-            val count = placed + profiles.indices.sumOf { 1 + others[it].size + listOf(settings[it], install[it]).count { added -> added } }
+            // WorkProfileManager.addWorkItems: the disabled card, WorkPausedCard (a title, a body, a button), in place of the work apps; it takes a line of the
+            // grid, a whole column of the side panels (the grid's whole height).
+            val cards = currentStates.map { WorkProfileManager.addWorkItems(it) }.mapIndexed { b, card -> card && profiles[b].kind == ProfileKind.WORK }
+            val count = placed + profiles.indices.sumOf { if (cards[it]) rows else 1 + others[it].size + listOf(settings[it], install[it]).count { added -> added } }
             val shownRows = count.coerceIn(minOf(2, rows), rows)
-            val blocks = profileBlocks(placed, if (edge == Panel.BOTTOM) columns else shownRows, others, settings, install)
+            val blocks = profileBlocks(placed, if (edge == Panel.BOTTOM) columns else shownRows, others, settings, install, cards)
 
             // PrivateProfileManager.reset: `previousState == STATE_DISABLED && updatedState == STATE_ENABLED` is postUnlock, which runs
             // expandPrivateSpace: scrollForHeaderToBeVisibleInContainer scrolls to the itemToScrollTo that shows the header (here the private
@@ -354,6 +374,13 @@ private fun LazyGridScope.appCells(
         items(blocks[b].padding, key = { "pad/" + profile.serial + "/" + it }) {
             Spacer(Modifier.width(columnWidth))
         }
+        if (blocks[b].card) {
+            // WorkPausedCard: the whole line, the title, the body and the button that turns the work apps on.
+            item(key = "profile/" + profile.serial, span = { GridItemSpan(maxLineSpan) }) {
+                WorkPausedCard(profile, actions, Modifier.width(columnWidth).padding(horizontal = CELL_SIDE, vertical = CELL_PAD))
+            }
+            return@forEachIndexed
+        }
         item(key = "profile/" + profile.serial) {
             ProfileCell(profile, currentStates[b], iconSize, actions, Modifier.width(columnWidth))
         }
@@ -366,17 +393,19 @@ private fun LazyGridScope.appCells(
                 )
             }
         }
-        items(blocks[b].apps, key = { entry -> entry.listKey() }) { entry ->
-            AppCell(entry, iconSize, actions, Modifier.width(columnWidth).then(animateAlphaOfIcons()))
-        }
-        // PrivateProfileManager.addPrivateSpaceInstallAppButton: the Install apps button after the private apps.
+        // AlphabeticalAppsList.addPrivateSpaceApps: "Add Install Apps Button first", then the apps
+        // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/allapps/AlphabeticalAppsList.java#L387-L392).
         if (blocks[b].install) {
             item(key = "ps-install/" + profile.serial) {
                 ProfileCell(
                     profile, currentStates[b], iconSize, actions, Modifier.width(columnWidth).then(animateAlphaOfIcons()),
-                    beside = PanelIcons.Add, besideLabel = stringResource(R.string.ps_add_button_label), onBesideClick = { actions.installToPrivateSpace(profile) }
+                    beside = PanelIcons.Add, besideLabel = stringResource(R.string.ps_add_button_label), onBesideClick = { actions.installToPrivateSpace(profile) },
+                    besideDescription = stringResource(R.string.ps_add_button_content_description)
                 )
             }
+        }
+        items(blocks[b].apps, key = { entry -> entry.listKey() }) { entry ->
+            AppCell(entry, iconSize, actions, Modifier.width(columnWidth).then(animateAlphaOfIcons()))
         }
     }
 }
@@ -397,21 +426,21 @@ private fun ProfileCell(
     // The cells beside the private space's tile (the settings gear, the Install apps button) are drawn the same way: their own glyph, label and tap.
     beside: ImageVector? = null,
     besideLabel: String = "",
-    onBesideClick: () -> Unit = {}
+    onBesideClick: () -> Unit = {},
+    besideDescription: String = besideLabel
 ) {
     val work = profile.kind == ProfileKind.WORK
-    // WorkProfileManager.addWorkItems: in STATE_DISABLED the work apps are replaced by the disabled card, whose title is work_apps_paused_title; here
-    // the work tile is that card: its label says the work apps are paused, Resume is its action.
-    // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/allapps/WorkProfileManager.java#addWorkItems)
-    val paused = work && WorkProfileManager.addWorkItems(currentState)
-    val title = beside?.let { besideLabel } ?: stringResource(if (paused) R.string.work_apps_paused_title else if (work) R.string.apps_work else R.string.apps_private)
-    // The label says the action a tap does.
-    val action = if (beside != null) besideLabel else stringResource(
+    // PrivateProfileManager.updateView: the unlocked header's lock pill says its action, ps_container_lock_title ("Lock"), and describes the state,
+    // ps_container_unlock_button_content_description ("Private, unlocked."); the locked header is the title ("Private", ps_container_title) with a
+    // pill of the icon alone described by ps_container_lock_button_content_description ("Private, locked."): its tap unlocks.
+    // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/allapps/PrivateProfileManager.java#L370-L430)
+    // The paused work profile is WorkPausedCard (the grid's card), not this tile.
+    val title = beside?.let { besideLabel } ?: stringResource(if (work) R.string.apps_work else if (profile.quiet) R.string.apps_private else R.string.ps_container_lock_title)
+    val action = if (beside != null) besideDescription else stringResource(
         when {
-            work && profile.quiet -> R.string.apps_resume
             work -> R.string.apps_pause
-            profile.quiet -> R.string.apps_unlock
-            else -> R.string.apps_lock
+            profile.quiet -> R.string.ps_container_lock_button_content_description
+            else -> R.string.ps_container_unlock_button_content_description
         }
     )
     // The glyph shows the state: the private space locked or open, the work apps paused or running. In STATE_TRANSITION there is none: the progress
@@ -464,12 +493,46 @@ private fun ProfileCell(
     }
 }
 
+private const val TAG = "WorkPausedCard"
+
+/**
+ * Work profile toggle switch shown at the bottom of AllApps work tab: the card of a paused work profile, its title, its body and its button, whose
+ * click turns the work apps on (WorkProfileManager.setWorkProfileEnabled(true): here [HomeActions.setQuiet] to false). A full line of the grid in
+ * portrait (onLayout's MATCH_PARENT), as tall as its content on its side (WRAP_CONTENT).
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/allapps/WorkPausedCard.java)
+ * not ported: WorkPausedCard's three constructors (a composable has none), ActivityContext.lookupContext (the context is the composition's)
+ * not ported: onFinishInflate (the button's click is BoldButton's onClick, below)
+ * not ported: onLayout (its height rule is the `height` below, a modifier)
+ * not ported: updateStringFromCache, setWorkProfilePausedResources (StringCache holds a managed device's own strings; the resources' are used)
+ * not ported: the stats log LAUNCHER_TURN_ON_WORK_APPS_TAP (nothing is logged here)
+ */
+@Composable
+private fun WorkPausedCard(profile: ProfileInfo, actions: HomeActions, modifier: Modifier = Modifier) {
+    val mActivityContext = LocalContext.current
+    val title = stringResource(R.string.work_apps_paused_title)
+    val body = stringResource(R.string.work_apps_paused_body)
+    val mBtn = stringResource(R.string.work_apps_enable_btn_text)
+    // onClick: "Log.d(TAG, "WorkPausedCard clicked."); getWorkManager().setWorkProfileEnabled(true)"
+    fun onClick() {
+        Log.d(TAG, "WorkPausedCard clicked.")
+        actions.setQuiet(profile, false)
+    }
+    // onLayout: "getLayoutParams().height = orientation == ORIENTATION_PORTRAIT ? MATCH_PARENT : WRAP_CONTENT"
+    val orientation = mActivityContext.resources.configuration.orientation
+    val height = if (orientation == Configuration.ORIENTATION_PORTRAIT) Modifier.fillMaxHeight() else Modifier.wrapContentHeight()
+    Column(modifier.then(height), Arrangement.Center, Alignment.CenterHorizontally) {
+        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        Text(body, modifier = Modifier.padding(vertical = LABEL_GAP * 2), textAlign = TextAlign.Center)
+        BoldButton(::onClick) { Text(mBtn) }
+    }
+}
+
 // A profile's block of the grid: the empty cells that fill the column before it, and its apps. Trebuchet's AlphabeticalAppsList puts the
 // private space's header as one item of the list, before its apps, after the others
 // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/allapps/AlphabeticalAppsList.java).
-// The unlocked private space adds a settings cell before its apps and an Install apps cell after them (PrivateProfileManager.updateView,
-// addPrivateSpaceInstallAppButton): [settings] and [install] say so, [extra] counts them.
-internal class ProfileBlock<T>(val padding: Int, val apps: List<T>, val settings: Boolean = false, val install: Boolean = false) {
+// The unlocked private space adds a settings cell and an Install cell before its apps (PrivateProfileManager.updateView, addPrivateSpaceApps adds
+// the install button first): [settings] and [install] say so, [extra] counts them. A paused work profile is [card]: WorkPausedCard, a whole line.
+internal class ProfileBlock<T>(val padding: Int, val apps: List<T>, val settings: Boolean = false, val install: Boolean = false, val card: Boolean = false) {
     val extra: Int get() = (if (settings) 1 else 0) + (if (install) 1 else 0)
 }
 
@@ -483,13 +546,15 @@ internal fun <T> profileBlocks(
     rows: Int,
     apps: List<List<T>>,
     settings: List<Boolean> = emptyList(),
-    install: List<Boolean> = emptyList()
+    install: List<Boolean> = emptyList(),
+    cards: List<Boolean> = emptyList()
 ): List<ProfileBlock<T>> {
     var used = placed
     return apps.mapIndexed { b, own ->
         val padding = (rows - used % rows) % rows
-        val block = ProfileBlock(padding, own, settings.getOrElse(b) { false }, install.getOrElse(b) { false })
-        used += padding + 1 + own.size + block.extra
+        val block = ProfileBlock(padding, own, settings.getOrElse(b) { false }, install.getOrElse(b) { false }, cards.getOrElse(b) { false })
+        // The paused work card is a whole line (a column sideways, a row from the bottom): the cells of the line before it are empty, none follows it in it.
+        used += padding + if (block.card) rows else 1 + own.size + block.extra
         block
     }
 }
@@ -542,13 +607,27 @@ private fun labelStyle(style: TextStyle): TextStyle {
 // not ported: WholeText (taken as CellLabel: its modifier the label's gap above it, its color the content colour, its textAlign cellLabel's
 // centring, and two lines at most)
 @Composable
-internal fun CellLabel(text: String) {
+internal fun CellLabel(text: String, archived: Boolean = false) {
     val style = MaterialTheme.typography.cellLabel
     val maxFontSize = style.fontSize
     val drawn = labelStyle(style).copy(color = style.color.takeOrElse { LocalContentColor.current })
     val measurer = rememberTextMeasurer()
     val autoSize = remember(measurer, drawn) {
         if (maxFontSize.isSp && maxFontSize.value > ReadableMinSize.value) AutoSizeLineBreakParts(measurer, drawn, ReadableMinSize, maxFontSize, LABEL_STEP) else null
+    }
+    if (archived) {
+        // BubbleTextView.applyLabel: an inactive archive's name starts with the cloud (setTextWithArchivingIcon, HomeParts.kt).
+        val (spannable, imageSpan) = setTextWithArchivingIcon(text, drawn.color)
+        BasicText(
+            spannable,
+            modifier = Modifier.padding(top = LABEL_GAP),
+            style = drawn,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            inlineContent = imageSpan,
+            autoSize = autoSize
+        )
+        return
     }
     BasicText(
         text,
@@ -696,6 +775,10 @@ internal fun AppCell(
     val availableWidth = with(LocalDensity.current) { SHORTCUT_TEXT_WIDTH.toPx() }
     val keepExtra = keepExtraWhenInactive && extra.isNotEmpty()
     val supportsShortcuts = supportsShortcuts(entry)
+    // BubbleTextView.applyLabel: `infoWithIcon.isInactiveArchive()`; its tap is the normal start (ItemClickHandler.startAppShortcutOrInfoActivity), Android
+    // asks to restore the app when LauncherApps.startMainActivity starts an archived one.
+    val archived = entry.isInactiveArchive()
+    val unarchiving = stringResource(R.string.app_unarchiving_action)
     // PopupPopulator.createUpdateRunnable's query, off the main thread; the cell's coroutine goes with the cell.
     LaunchedEffect(container.update) {
         if (container.update > 0) container.shortcutViews = createUpdateRunnable(entry, actions)
@@ -751,7 +834,13 @@ internal fun AppCell(
                 // BubbleTextView.onInitializeAccessibilityNodeInfo adds the action's label for TalkBack; the long click opens the shortcut menu
                 // (R.string.action_deep_shortcut). BubbleTextView sets no click label: the tap says the description alone.
                 // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/BubbleTextView.java#L535-L545)
-                .semantics { contentDescription = description; onLongClick(label = deepShortcut, action = null) }
+                .semantics {
+                    contentDescription = description
+                    onLongClick(label = deepShortcut, action = null)
+                    // BubbleTextView.onInitializeAccessibilityNodeInfo: an inactive archive's click is "download and restore" (ACTION_CLICK's label).
+                    if (archived) onClick(label = unarchiving, action = null)
+                }
+                .then(if (archived) Modifier.testTag(ARCHIVED_TAG) else Modifier)
                 .then(supportedActions)
                 .iconClickable(
                     press,
@@ -761,7 +850,7 @@ internal fun AppCell(
                 .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
         ) {
             AppIcon(entry, iconSize, launchSource.iconBounds.then(menu.iconBounds).then(press.icon), forceHideDot = menu.shown && !menu.leaving)
-            CellLabel(label)
+            CellLabel(label, archived)
         }
         // A home screen's menu: beside the icon, which stays (Trebuchet's PopupContainerWithArrow).
         PillMenu(menu, items, placement = PillPlacement.BESIDE)
@@ -771,6 +860,9 @@ internal fun AppCell(
 // The text of a shortcut's row: the menu's pane at its least width (PillMenu's PANE_WIDTH, 260 dp) less its row's paddings, 16 dp each side, the
 // icon, 24 dp, and the space between, 12 dp (GlassMenu's DropdownMenuItemContent), in the row's own style (bodyLarge).
 private val SHORTCUT_TEXT_WIDTH = 260.dp - 32.dp - 24.dp - 12.dp
+
+/** The test tag of an archived app's cell. */
+internal const val ARCHIVED_TAG = "archived"
 
 /**
  * DeepShortcutView.applyShortcutInfo's label: the long label as long as it exists and fits, else the short one. [measureText] is the width of a text

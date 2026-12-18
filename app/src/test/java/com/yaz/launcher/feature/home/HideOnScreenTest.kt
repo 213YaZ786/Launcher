@@ -62,7 +62,8 @@ class HideOnScreenTest {
             packageName = pkg
             name = "$pkg.Main"
             nonLocalizedLabel = label
-            applicationInfo = ApplicationInfo().apply { packageName = pkg; nonLocalizedLabel = label }
+            // An installed app: Android sets FLAG_INSTALLED on its ApplicationInfo, and only an archived app's activity lacks it (AppsRepository.disabledFlagsOf).
+            applicationInfo = ApplicationInfo().apply { packageName = pkg; nonLocalizedLabel = label; flags = ApplicationInfo.FLAG_INSTALLED }
         }
         val statesClass = Class.forName("android.content.pm.IncrementalStatesInfo")
         val internalClass = Class.forName("android.content.pm.LauncherActivityInfoInternal")

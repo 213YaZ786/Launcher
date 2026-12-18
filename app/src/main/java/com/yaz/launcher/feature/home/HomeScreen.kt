@@ -404,6 +404,10 @@ internal fun onClickAppShortcut(v: LaunchSource?, shortcut: AppEntry, launcher: 
     startAppShortcutOrInfoActivity(v, shortcut, launcher, haptics)
 }
 
+// An archived app (Android 15) takes this path too: lineage-23.0's ItemClickHandler has no branch of its own for it (its only archived test is on a
+// workspace shortcut's promise icon, onClickAppShortcut), the app's tap starts its activity and LauncherApps.startMainActivity asks Android to restore it
+// (LauncherApps.ArchiveCompatibilityParams.setEnableUnarchivalConfirmation: "the user is shown a confirmation dialog when they click an archived app"),
+// so PackageInstaller.requestUnarchive is not called here (point 38).
 private fun startAppShortcutOrInfoActivity(v: LaunchSource?, item: AppEntry, launcher: Context, haptics: Haptics) {
     if (!AppActions.startActivitySafely(launcher, ComponentName(item.packageName, item.className), item.user, v)) haptics.reject()
 }

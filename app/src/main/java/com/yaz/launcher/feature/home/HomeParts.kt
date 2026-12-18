@@ -15,7 +15,19 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.unit.em
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -477,3 +489,44 @@ class PinnedRow(val pin: PinnedActivity, val app: AppEntry)
  * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/popup/PopupContainerWithArrow.java#L607-L616).
  */
 val LocalListedKeys = compositionLocalOf<Set<String>?> { null }
+
+// BubbleTextView.BOLD_TEXT_ADJUSTMENT: FONT_WEIGHT_BOLD - FONT_WEIGHT_NORMAL
+// (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/BubbleTextView.java#L139).
+private const val BOLD_TEXT_ADJUSTMENT = 700 - 400
+
+/**
+ * Sets text with a start icon for App Archiving: the name of an archived app, applyLabel's `setTextWithArchivingIcon(label)` of an inactive archive. Uses a
+ * bolded drawable if the system's bold text is on. The app's icon itself stays as it is: applyProgressLevel returns null for an inactive archive, so it is
+ * neither dimmed nor covered by a progress ring.
+ * not ported: Flags.useNewIconForArchivedApps (a build flag of the model, on here)
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/BubbleTextView.java#L1051-L1066)
+ */
+@Composable
+internal fun setTextWithArchivingIcon(text: String, getCurrentTextColor: Color): Pair<AnnotatedString, Map<String, InlineTextContent>> {
+    var drawableId = R.drawable.cloud_download_24px
+    if (LocalConfiguration.current.fontWeightAdjustment >= BOLD_TEXT_ADJUSTMENT) {
+        // If System bold text setting is on, then use a bolded icon
+        drawableId = R.drawable.cloud_download_semibold_24px
+    }
+    return setTextWithStartIcon(text, drawableId, getCurrentTextColor)
+}
+
+/**
+ * Uses a SpannableString to set text with a Drawable at the start of the TextView: "  " + text, an ImageSpan (ALIGN_CENTER) over the first space, here an
+ * inline content of 1 em, the text's size (drawable.setBounds(0, 0, getTextSize(), getTextSize())), tinted as the text (drawable.setTint).
+ * not ported: the `drawable == null` branch (the resource is ours, always there)
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/BubbleTextView.java#L1068-L1085)
+ */
+@Composable
+internal fun setTextWithStartIcon(text: String, drawableId: Int, getCurrentTextColor: Color): Pair<AnnotatedString, Map<String, InlineTextContent>> {
+    val drawable = painterResource(drawableId)
+    val imageSpan = InlineTextContent(Placeholder(1.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
+        Icon(drawable, contentDescription = null, tint = getCurrentTextColor, modifier = Modifier.fillMaxSize())
+    }
+    // First space will be replaced with Drawable, second space is for space before text.
+    val spannable = buildAnnotatedString {
+        appendInlineContent("imageSpan", " ")
+        append(" $text")
+    }
+    return spannable to mapOf("imageSpan" to imageSpan)
+}

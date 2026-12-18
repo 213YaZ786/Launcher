@@ -71,6 +71,17 @@ class AppRankingTest {
         assertEquals(listOf("Apple", "banana", "cherry", "Date"), names(AppRanking.az(apps, Locale.US)))
     }
 
+    // LabelComparator.compare: a title that does not start with a letter or a digit comes after those that do
+    // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/LabelComparator.java#compare).
+    @Test
+    fun aNameLedByASymbolOrAnEmojiComesAfterTheLetters() {
+        val apps = listOf(Fake("b", "!Bang"), Fake("z", "Zoom"), Fake("e", "😀 Smile"), Fake("a", "Agenda"), Fake("n", "2048"), Fake("m", "Maps"))
+        val ordered = names(AppRanking.az(apps, Locale.US))
+        assertEquals(listOf("2048", "Agenda", "Maps", "Zoom"), ordered.take(4))
+        assertEquals(setOf("!Bang", "😀 Smile"), ordered.drop(4).toSet())
+        assertEquals(ordered, names(AppRanking.rank(apps, emptyMap(), Locale.US)))
+    }
+
     @Test
     fun theOrderDoesNotDependOnTheOrderOfTheInput() {
         val apps = listOf(

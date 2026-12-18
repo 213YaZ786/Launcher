@@ -458,6 +458,19 @@ class LauncherScreenshotTest {
         captureForDevice("ar-ldrtl-$qualifiers", "src/test/screenshots/apps_panel_marks_rtl_${deviceName}_light.png", false, false, false, false, Host.MAIN, {}, body)
     }
 
+    // An archived app (Android 15) in the panel: its name starts with the cloud, BubbleTextView.applyLabel's setTextWithArchivingIcon
+    // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/BubbleTextView.java#L646-L651).
+    // The phone by day.
+    @Test
+    fun appsPanelWithAnArchivedApp() {
+        val (deviceName, qualifiers) = devices.first()
+        captureForDevice(
+            qualifiers, "src/test/screenshots/apps_panel_archived_${deviceName}_light.png", false, false, false, false, Host.MAIN, {}
+        ) {
+            HomeContent(Fixtures.withArchived, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT)
+        }
+    }
+
     // The work profile running and the private space locked, then the work profile paused and the private space unlocked.
     @Test
     fun appsPanelWithProfiles() = captureMultiDevice("apps_panel_profiles") {

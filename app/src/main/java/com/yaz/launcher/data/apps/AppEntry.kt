@@ -70,7 +70,25 @@ data class AppEntry(
     // ItemInfoWithIcon.isDisabled (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/model/data/ItemInfoWithIcon.java#L160-L162).
     fun isDisabled(): Boolean = (runtimeStatusFlags and FLAG_DISABLED_MASK) != 0
 
+    /**
+     * ItemInfoWithIcon.isArchived: the app is archived (Android 15), its apk removed and its data kept
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/model/data/ItemInfoWithIcon.java#L183-L187).
+     */
+    fun isArchived(): Boolean = (runtimeStatusFlags and FLAG_ARCHIVED) != 0
+
+    /**
+     * ItemInfoWithIcon.isInactiveArchive: archived and with no active install session; no session is followed here (Store installs, the
+     * platform shows its own progress), so an archived app is always inactive
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/model/data/ItemInfoWithIcon.java#L189-L191).
+     */
+    fun isInactiveArchive(): Boolean = isArchived()
+
     companion object {
+        // ItemInfoWithIcon.FLAG_ARCHIVED, set by AppInfo.updateRuntimeFlagsForActivityTarget when the activity is archived
+        // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/model/data/ItemInfoWithIcon.java#L128).
+        /** Indicates that the app is archived. */
+        const val FLAG_ARCHIVED = 1 shl 14
+
         // ItemInfoWithIcon's FLAG_DISABLED_SUSPENDED and FLAG_DISABLED_QUIET_USER, FLAG_DISABLED_MASK reduced to the two an app of the list can have
         // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/model/data/ItemInfoWithIcon.java#L56-L111).
         /** Indicates that the icon is disabled as the app is suspended. */

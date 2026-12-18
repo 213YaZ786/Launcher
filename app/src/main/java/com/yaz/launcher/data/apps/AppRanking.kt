@@ -11,9 +11,8 @@ import java.util.Locale
  * Sources: the sort by time is Taskbar's "most_used" order, `us2.getTotalTimeInForeground()` against
  * `us1.getTotalTimeInForeground()`
  * (https://github.com/farmerbb/Taskbar/blob/master/app/src/main/java/com/farmerbb/taskbar/ui/TaskbarController.java, l.855);
- * the A to Z order compares labels with a Collator at PRIMARY strength and canonical decomposition, as Trebuchet's
- * StringMatcher does, so "Écouter" stands with the Es and case is ignored
- * (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/search/StringMatcherUtility.java).
+ * the A to Z order is Launcher3's LabelComparator (below), so "Écouter" stands with the Es and a name led by a symbol or an emoji
+ * comes after the letters and digits.
  */
 object AppRanking {
 
@@ -32,20 +31,40 @@ object AppRanking {
     }
 
     /**
-     * Labels by Collator at PRIMARY strength; labels that read the same ("e" and "é") fall to the full-strength
-     * Collator, then to the package, activity and profile, so the order never changes between two loads.
+     * Labels as Launcher3's LabelComparator orders them; labels that compare equal fall to the package, activity and profile,
+     * so the order never changes between two loads.
      */
     internal fun <T : Listed> labelOrder(locale: Locale): Comparator<T> {
-        // StringMatcher's collator: PRIMARY strength, canonical decomposition.
-        val primary = Collator.getInstance(locale).apply {
-            strength = Collator.PRIMARY
-            decomposition = Collator.CANONICAL_DECOMPOSITION
-        }
-        val full = Collator.getInstance(locale).apply { decomposition = Collator.CANONICAL_DECOMPOSITION }
-        return Comparator<T> { a, b -> primary.compare(a.label, b.label) }
-            .thenComparator { a, b -> full.compare(a.label, b.label) }
+        val labels = LabelComparator(locale)
+        return Comparator<T> { a, b -> labels.compare(a.label, b.label) }
             .thenBy { it.packageName }
             .thenBy { it.className }
             .thenBy { it.userSerial }
+    }
+}
+
+/**
+ * Extension of [Collator] with special handling for digits. Used for comparing user visible labels: a title that does not start with a
+ * linguistic letter or digit ("!Foo", an emoji) comes after those that do, then the title in the locale, the collator as the model sets
+ * it (its default strength and decomposition; the model's `Collator.getInstance()` is the locale's, here the one given).
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/LabelComparator.java#compare)
+ */
+internal class LabelComparator(locale: Locale = Locale.getDefault()) : Comparator<String> {
+
+    private val mCollator: Collator = Collator.getInstance(locale)
+
+    override fun compare(titleA: String, titleB: String): Int {
+        // Ensure that we de-prioritize any titles that don't start with a
+        // linguistic letter or digit
+        val aStartsWithLetter = titleA.isNotEmpty() && Character.isLetterOrDigit(titleA.codePointAt(0))
+        val bStartsWithLetter = titleB.isNotEmpty() && Character.isLetterOrDigit(titleB.codePointAt(0))
+        if (aStartsWithLetter && !bStartsWithLetter) {
+            return -1
+        } else if (!aStartsWithLetter && bStartsWithLetter) {
+            return 1
+        }
+
+        // Order by the title in the current locale
+        return mCollator.compare(titleA, titleB)
     }
 }

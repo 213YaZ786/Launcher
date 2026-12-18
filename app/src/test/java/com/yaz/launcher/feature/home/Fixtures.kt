@@ -94,6 +94,12 @@ object Fixtures {
     /** Two hidden apps (Settings, Hidden apps), made as the apps above are (Store's Fixtures, https://github.com/213YaZ786/Store/blob/main/app/src/test/java/com/yaz/store/feature/home/Fixtures.kt). */
     val withHidden = LauncherState(loaded = true, usageGranted = true, apps = apps.drop(2), hidden = apps.take(2))
 
+    /** The first app archived (Android 15, ItemInfoWithIcon.FLAG_ARCHIVED), the others installed. */
+    val withArchived = full.copy(apps = listOf(apps.first().copy(runtimeStatusFlags = AppEntry.FLAG_ARCHIVED)) + apps.drop(1))
+
+    /** The private space unlocked with its apps, its settings and its Install cells (the market has an intent, the settings are available). */
+    val withInstallCell = withUnlockedPrivate.copy(privateSpaceSettingsAvailable = true, privateSpaceInstallAvailable = true)
+
     /** Usage granted, nothing used yet. */
     val noRecents = LauncherState(loaded = true, usageGranted = true, apps = apps)
 }

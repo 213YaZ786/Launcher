@@ -6,6 +6,7 @@ import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import android.os.UserHandle
 import android.text.TextUtils
 import androidx.core.graphics.drawable.toBitmap
@@ -87,8 +88,30 @@ class AppsRepository(
         if (started) return
         started = true
         launcherApps.registerCallback(callbacks)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            // A refusal of Android leaves its dialog and overlay, the app goes on.
+            runCatching { setArchiveCompatibility(Build.VERSION.SDK_INT, launcherApps::setArchiveCompatibility) }
+        }
         profileEvents.start()
         scope.launch(model) { loadAll(onlyChanged = false) }
+    }
+
+    /**
+     * Where the model starts listening to LauncherApps, on Android 15 and later (Utilities.ATLEAST_V): Android unarchives an app on a tap without its
+     * own confirmation dialog, and does not draw its cloud over the icon, the cloud being drawn before the app's name (BubbleTextView's
+     * setTextWithArchivingIcon, Flags.useNewIconForArchivedApps on). [apply] is `launcherApps.setArchiveCompatibility`.
+     * not ported: Flags.enableSupportForArchiving (a release flag of the model, on from Android 15)
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/model/ModelInitializer.kt#L93-L100)
+     */
+    internal fun setArchiveCompatibility(sdk: Int, apply: (LauncherApps.ArchiveCompatibilityParams) -> Unit) {
+        if (sdk >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            apply(
+                LauncherApps.ArchiveCompatibilityParams().apply {
+                    setEnableUnarchivalConfirmation(false)
+                    setEnableIconOverlay(false)
+                }
+            )
+        }
     }
 
     /** Stops listening. Called when the screen goes. */
@@ -236,7 +259,15 @@ class AppsRepository(
         // AppInfo.updateRuntimeFlagsForActivityTarget: "info.runtimeStatusFlags |= appInfo.isSystem() ? FLAG_SYSTEM_YES : FLAG_SYSTEM_NO", ApplicationInfoWrapper.isSystem
         // being ApplicationInfo.FLAG_SYSTEM
         // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/model/data/AppInfo.java#AppInfo).
-        // Not ported: the archived, not-pinnable, progress, non-resizeable and multi-instance flags (nothing here reads them).
+        // FLAG_ARCHIVED: "if (lai.getActivityInfo().isArchived) info.runtimeStatusFlags |= FLAG_ARCHIVED"
+        // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/model/data/AppInfo.java).
+        // ActivityInfo.isArchived is hidden: Android lists an archived app's activity with its ApplicationInfo not installed
+        // (PackageArchiver.isArchived: an ArchiveState and `!userState.isInstalled()`; LauncherAppsService.constructLauncherActivityInfoForArchivedApp),
+        // so FLAG_INSTALLED is the public reading of it, from Android 15 (the archiving's level) on.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && info.applicationInfo.flags and ApplicationInfo.FLAG_INSTALLED == 0) {
+            runtimeStatusFlags = runtimeStatusFlags or AppEntry.FLAG_ARCHIVED
+        }
+        // Not ported: the not-pinnable, progress, non-resizeable and multi-instance flags (nothing here reads them).
         runtimeStatusFlags = runtimeStatusFlags or
             (if (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0) AppEntry.FLAG_SYSTEM_YES else AppEntry.FLAG_SYSTEM_NO)
         return runtimeStatusFlags

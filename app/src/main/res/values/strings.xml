@@ -19,14 +19,20 @@
     <string name="apps_work">Work</string>
     <string name="apps_private">Private</string>
     <string name="apps_pause">Pause</string>
-    <string name="apps_resume">Resume</string>
-    <string name="apps_lock">Lock</string>
-    <string name="apps_unlock">Unlock</string>
     <string name="apps_settings">Settings</string>
-    <!-- Trebuchet's strings of the same names: the work card while paused, the private space's settings and install cells -->
+    <!-- Launcher3's res/values/strings.xml, word for word: the work card while paused (WorkPausedCard), the private space's header (PrivateProfileManager),
+         its settings and install cells -->
     <string name="work_apps_paused_title">Work apps are paused</string>
-    <string name="ps_container_settings">Private space settings</string>
-    <string name="ps_add_button_label">Install apps</string>
+    <string name="work_apps_paused_body">Your work apps can’t send you notifications, use your battery, or access your location</string>
+    <string name="work_apps_enable_btn_text">Unpause</string>
+    <string name="ps_container_lock_title">Lock</string>
+    <string name="ps_container_unlock_button_content_description">Private, unlocked.</string>
+    <string name="ps_container_lock_button_content_description">Private, locked.</string>
+    <string name="ps_container_settings">Private Space Settings</string>
+    <string name="ps_add_button_label">Install</string>
+    <string name="ps_add_button_content_description">Install apps to Private Space</string>
+    <!-- Launcher3's app_unarchiving_action: the click label TalkBack gives an archived app -->
+    <string name="app_unarchiving_action">download and restore</string>
 
     <!-- The apps panel -->
     <!-- Trebuchet's res/values/strings.xml action_deep_shortcut: what TalkBack says a long press on an app does -->
