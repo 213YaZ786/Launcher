@@ -21,6 +21,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import com.yaz.launcher.ui.component.LoadingMark
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.yaz.launcher.R
@@ -86,8 +88,9 @@ fun HiddenAppsContent(
     ListFrame(stringResource(R.string.hidden_title), list) { padding ->
         Box(Modifier.fillMaxSize()) {
             when {
-                // Nothing before the model has loaded, or the empty state would flash.
-                !state.loaded -> Unit
+                // The mark in the middle before the model has loaded, or the empty state would flash (Dialer's RecentsScreen:
+                // https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/main/java/com/yaz/dialer/feature/recents/RecentsScreen.kt#RecentsScreen).
+                !state.loaded -> Box(Modifier.fillMaxSize().testTag("loading"), contentAlignment = Alignment.Center) { LoadingMark(size = 72.dp) }
                 state.hidden.isEmpty() -> EmptyZone(
                     title = stringResource(R.string.hidden_empty_title),
                     message = stringResource(R.string.hidden_empty_text),

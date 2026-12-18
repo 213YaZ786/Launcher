@@ -67,7 +67,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import com.yaz.launcher.ui.component.LoadingMark
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
@@ -247,6 +249,8 @@ fun AppsPanel(
                 (pinned.map { "pin/" + it.pin.packageName + "/" + it.pin.className + "/" + it.pin.userSerial } +
                     state.apps.map { it.listKey() } + others.flatten().map { it.listKey() }).toSet()
             }
+            // Before the model's first load the mark stands in the middle of the panel (Dialer's RecentsScreen), over the empty grid.
+            if (!state.loaded) Box(Modifier.fillMaxSize().testTag("loading"), contentAlignment = Alignment.Center) { LoadingMark(size = 72.dp) }
             CompositionLocalProvider(LocalListedKeys provides listed) {
             if (edge == Panel.BOTTOM) {
                 // From the bottom the list goes up and down, as the Pixel Launcher's and Trebuchet's drawer: Compose's LazyVerticalGrid

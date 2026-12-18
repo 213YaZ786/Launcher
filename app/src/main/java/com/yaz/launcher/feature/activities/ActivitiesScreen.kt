@@ -28,6 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import com.yaz.launcher.ui.component.LoadingMark
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.yaz.launcher.R
@@ -57,10 +59,16 @@ import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 /** The activities of [packageName]; null while they load. */
-private class Loaded(val title: String, val activities: List<ActivityModel>)
+internal class Loaded(val title: String, val activities: List<ActivityModel>)
 
 @Composable
-fun ActivitiesScreen(packageName: String) {
+internal fun ActivitiesScreen(
+    packageName: String,
+    // The load off the main thread (ActivitiesListViewModel.getItems), given by a test that must hold it.
+    read: suspend (android.content.Context, String) -> Loaded = { context, name ->
+        withContext(Dispatchers.IO) { Loaded(AppActivities.appLabel(context, name), AppActivities.list(context, name)) }
+    }
+) {
     val model: LauncherModel = koinInject()
     val store: SettingsStore = koinInject()
     val state by model.state.collectAsState()
@@ -72,7 +80,7 @@ fun ActivitiesScreen(packageName: String) {
     // The app's entry in the main profile, for the name at once and the profile's serial the pins carry.
     val entry = remember(state) { (state.apps + state.hidden).firstOrNull { it.packageName == packageName && it.userSerial == MAIN_SERIAL } }
     val loaded by produceState<Loaded?>(null, packageName) {
-        value = withContext(Dispatchers.IO) { Loaded(AppActivities.appLabel(context, packageName), AppActivities.list(context, packageName)) }
+        value = read(context, packageName)
     }
     val title = entry?.label ?: loaded?.title ?: packageName
 
@@ -94,7 +102,8 @@ fun ActivitiesScreen(packageName: String) {
         Box(Modifier.fillMaxSize()) {
             val shown = loaded
             when {
-                shown == null -> Unit
+                // The mark in the middle while the activities load (Dialer's RecentsScreen, as Hidden apps).
+                shown == null -> Box(Modifier.fillMaxSize().testTag("loading"), contentAlignment = Alignment.Center) { LoadingMark(size = 72.dp) }
                 // The title alone (an empty message draws nothing).
                 shown.activities.isEmpty() -> EmptyZone(
                     title = stringResource(R.string.activities_empty_title),

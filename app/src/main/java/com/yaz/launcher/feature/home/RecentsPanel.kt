@@ -39,7 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import com.yaz.launcher.ui.component.LoadingMark
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
@@ -85,6 +87,9 @@ fun RecentsPanel(
         // ActivityAllAppsContainerView.setInsets' margins (AppsPanel.kt's setInsets): the icons keep clear of the side bars and the cut-out.
         BoxWithConstraints(Modifier.fillMaxSize().setInsets(), contentAlignment = Alignment.Center) {
             when {
+                // Recents has no load of its own: the model's one load carries the usage rows too, so its `loaded` is the panel's. Before it the
+                // mark stands in the middle, not the empty state (Dialer's RecentsScreen).
+                !state.loaded -> Box(Modifier.fillMaxSize().testTag("loading"), contentAlignment = Alignment.Center) { LoadingMark(size = 72.dp) }
                 // The title alone and its button (an empty message draws nothing), as Frontr's EmptyZone with its action.
                 !state.usageGranted -> EmptyZone(
                     title = stringResource(R.string.recents_usage_title),

@@ -762,6 +762,14 @@ class LauncherScreenshotTest {
         SettingsWindow { HiddenAppsContent(Fixtures.full, onLaunch = {}, onUnhide = {}) }
     }
 
+    // Before the model has loaded: the mark in the middle, the clock held so the frame is fixed (captureMultiDevice's `held`, from
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
+    // and the same test as hiddenApps above, with its state not loaded).
+    @Test
+    fun hiddenAppsLoading() = captureMultiDevice("hidden_apps_loading", host = Host.SETTINGS, held = true) {
+        SettingsWindow { HiddenAppsContent(LauncherState(loaded = false), onLaunch = {}, onUnhide = {}) }
+    }
+
     // ---- Activities: the real screen over a package given to Robolectric's package manager (ShadowPackageManager.installPackage).
 
     private fun activity(packageName: String, className: String, label: String, exported: Boolean = true, permission: String? = null) =
