@@ -57,6 +57,9 @@ import com.yaz.launcher.ui.component.PillItem
 import com.yaz.launcher.ui.component.PillMenu
 import com.yaz.launcher.ui.component.PillMotion
 import com.yaz.launcher.ui.component.PillPlacement
+import androidx.compose.ui.platform.LocalContext
+import com.yaz.launcher.data.apps.Usage
+import com.yaz.launcher.feature.setup.rememberRestrictedTap
 import com.yaz.launcher.ui.component.ReadableMinSize
 import com.yaz.launcher.ui.component.iconClickable
 import com.yaz.launcher.ui.component.rememberIconPress
@@ -83,6 +86,9 @@ fun RecentsPanel(
     modifier: Modifier = Modifier,
     progress: () -> Float = { 1f }
 ) {
+    // Restricted settings (point 41): back from usage access without it while Android guards the app, the words under the title, then App info.
+    val context = LocalContext.current
+    val usageTap = rememberRestrictedTap(!state.usageGranted, { !Usage.granted(context) }, actions.allowUsage)
     Box(modifier.graphicsLayer { alpha = ShadeInterpolation.getContentAlpha(progress()) }) {
         // ActivityAllAppsContainerView.setInsets' margins (AppsPanel.kt's setInsets): the icons keep clear of the side bars and the cut-out.
         BoxWithConstraints(Modifier.fillMaxSize().setInsets(), contentAlignment = Alignment.Center) {
@@ -93,10 +99,10 @@ fun RecentsPanel(
                 // The title alone and its button (an empty message draws nothing), as Frontr's EmptyZone with its action.
                 !state.usageGranted -> EmptyZone(
                     title = stringResource(R.string.recents_usage_title),
-                    message = "",
+                    message = if (usageTap.notice) stringResource(R.string.restricted_settings_app_info) else "",
                     iconShape = null,
                     actionLabel = stringResource(R.string.recents_usage_allow),
-                    onAction = actions.allowUsage
+                    onAction = usageTap.onTap
                 )
                 state.recents.isEmpty() -> EmptyZone(
                     title = stringResource(R.string.recents_empty_title),

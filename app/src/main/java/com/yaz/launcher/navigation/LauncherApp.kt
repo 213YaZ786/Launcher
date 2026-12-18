@@ -18,6 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import com.yaz.launcher.data.apps.DefaultHome
 import com.yaz.launcher.BuildConfig
 import com.yaz.launcher.data.settings.SettingsStore
 import com.yaz.launcher.feature.home.HomeScreen
@@ -57,7 +59,12 @@ fun LauncherApp(
     // not ported: Readable (Frontr's reading width; GuideContent keeps its 720 dp block itself)
     // not ported: glassGround on the Surface (GuideContent draws its own ground, the home being the wallpaper)
     // Saveable, so turning the device keeps it open.
-    var showWelcome by rememberSaveable { mutableStateOf(!store.current.setupDone) }
+    // Point 42: at each start while the home role is not held, the guide shows over Home with its Home tile left, as the first run's does; a refusal
+    // of the role keeps Launcher.onActivityResult's toast (AppActions.onActivityResult, REQUEST_HOME_ROLE, set in the guide's own launcher).
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#onActivityResult
+    // not ported: onActivityResult's pending result and the workspace load wait (in data/apps/AppActions.kt#onActivityResult)
+    val context = LocalContext.current
+    var showWelcome by rememberSaveable { mutableStateOf(!store.current.setupDone || !DefaultHome.held(context)) }
 
     // The guide stays drawn while Home opens from the Start button outward. Not saved: a turn of the screen ends it.
     val startReveal = remember { StartRevealState() }

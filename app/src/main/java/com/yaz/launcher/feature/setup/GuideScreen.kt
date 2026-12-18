@@ -14,8 +14,13 @@ package com.yaz.launcher.feature.setup
 // - Notification dots (offered): Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS (API 30) for DotListener, its state read with
 //   NotificationManager.isNotificationListenerAccessGranted; GutapK can grant it over ADB (`cmd notification allow_listener <component>`).
 // not ported: the media, refresh, updates, notify and links tiles and the stores they read (a Reddit reader's choices, Frontr's own, not Launcher's).
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,7 +48,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +68,7 @@ import com.yaz.launcher.data.settings.SettingsStore
 import com.yaz.launcher.feature.settings.DotsSummary
 import com.yaz.launcher.feature.settings.SettingsIcons
 import com.yaz.launcher.feature.settings.onClick
+import com.yaz.launcher.feature.settings.onSettingsChanged
 import com.yaz.launcher.feature.settings.summaryLabel
 import com.yaz.launcher.feature.settings.updateUI
 import com.yaz.launcher.ui.component.OneHandedMode
@@ -74,6 +82,83 @@ import com.yaz.launcher.ui.glass.LocalGlass
 import com.yaz.launcher.ui.glass.glassGround
 import com.yaz.launcher.ui.icon.AppIcons
 import org.koin.compose.koinInject
+
+/**
+ * Android's lock on the accesses Launcher asks (restricted settings, from Android 15): for our own package only.
+ * Ported from isPackageEcmGuarded, isPackagePreinstalled and getApplicationInfoAsUser of
+ * https://raw.githubusercontent.com/LineageOS/android_packages_modules_Permission/lineage-23.0/service/java/com/android/ecm/EnhancedConfirmationService.java#isPackageEcmGuarded
+ * not ported: isAllowlistedPackage and isAllowlistedInstaller (platform: the system's own signer lists, unreadable by an app)
+ * not ported: getAppEcmState and its explicit states (platform: a system service's private store)
+ * not ported: trustPackagesInstalledViaNonAllowlistedInstallers (platform: the system's own feature flag)
+ * not ported: isSettingEcmGuardedForPackage and PER_PACKAGE_PROTECTED_SETTINGS (point 41)
+ */
+object RestrictedSettings {
+    fun isPackageEcmGuarded(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 35) return false
+        val installSource = try {
+            context.packageManager.getInstallSourceInfo(context.packageName)
+        } catch (e: PackageManager.NameNotFoundException) {
+            return false
+        }
+        // These install sources are always considered dangerous.
+        val packageSource = installSource.packageSource
+        if (packageSource == PackageInstaller.PACKAGE_SOURCE_LOCAL_FILE || packageSource == PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE) return true
+        val installingApplicationInfo = getApplicationInfoAsUser(context, installSource.installingPackageName)
+        return !isPackagePreinstalled(installingApplicationInfo)
+    }
+
+    private fun isPackagePreinstalled(applicationInfo: ApplicationInfo?): Boolean {
+        if (applicationInfo == null) return false
+        return (applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+    }
+
+    private fun getApplicationInfoAsUser(context: Context, packageName: String?): ApplicationInfo? {
+        if (packageName == null) return null
+        return try {
+            context.packageManager.getApplicationInfo(packageName, 0)
+        } catch (e: PackageManager.NameNotFoundException) {
+            null
+        }
+    }
+
+    /** App info of this app, where "Allow restricted settings" is in its menu. */
+    fun appInfoIntent(context: Context): Intent =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName))
+}
+
+/** What [rememberRestrictedTap] gives a tile: [notice] says the words, [onTap] is the tile's tap. */
+class RestrictedTap(val notice: Boolean, val onTap: () -> Unit)
+
+/**
+ * The two-step tap shared by the guide, Settings and Recents: the tap opens the access page ([open]); back from it with the access still
+ * missing ([stillMissing], read again) while the app is guarded, [notice] is true (the words "Allow restricted settings in App info"), and
+ * the next tap opens App info; the one after it goes to the access page again. [missing] is the state now: with the access there, the tap
+ * is [open] alone.
+ */
+@Composable
+fun rememberRestrictedTap(missing: Boolean, stillMissing: () -> Boolean, open: () -> Unit): RestrictedTap {
+    val context = LocalContext.current
+    var visited by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf(false) }
+    val check = rememberUpdatedState(stillMissing)
+    LifecycleResumeEffect(Unit) {
+        if (visited) {
+            visited = false
+            notice = check.value() && RestrictedSettings.isPackageEcmGuarded(context)
+        }
+        onPauseOrDispose { }
+    }
+    val tap = rememberUpdatedState(open)
+    return RestrictedTap(notice && missing) {
+        if (notice) {
+            notice = false
+            runCatching { context.startActivity(RestrictedSettings.appInfoIntent(context)) }
+        } else {
+            visited = missing
+            tap.value()
+        }
+    }
+}
 
 /**
  * The few choices worth making, as tiles: each is read from the system again each time the screen comes back
@@ -106,25 +191,33 @@ fun rememberSetupTiles(): List<SetupTile> {
         checks++
     }
 
+    // Restricted settings (point 41): back from an access page without the access while Android guards the app, the words; the next tap App info.
+    val usageTap = rememberRestrictedTap(!hasUsage, { !Usage.granted(context) }) {
+        // The app's own page of Android's usage access (Android 10 and later), else the list.
+        val own = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:" + context.packageName))
+        runCatching { context.startActivity(own) }.onFailure {
+            runCatching { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+        }
+    }
+    // The model's tap by state (Settings' tile too): Android's notification settings on and off, the listener's page with access missing.
+    val dotsTap = rememberRestrictedTap(dots == DotsSummary.ACCESS_NEEDED, { onSettingsChanged(context) == DotsSummary.ACCESS_NEEDED }) {
+        onClick(context, dots)
+    }
+
     return guideTiles(
         home = isHome,
         usage = hasUsage,
         dots = dots,
+        restrictedUsage = usageTap.notice,
+        restrictedDots = dotsTap.notice,
         leftHanded = settings.oneHandedMode == OneHandedMode.START,
         onLeftHanded = { store.update { it.copy(leftHanded = !it.leftHanded) } },
         onHome = {
             val request = DefaultHome.requestIntent(context)
             if (request != null) requestHome.launch(request) else runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
         },
-        onUsage = {
-            // The app's own page of Android's usage access (Android 10 and later), else the list.
-            val own = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:" + context.packageName))
-            runCatching { context.startActivity(own) }.onFailure {
-                runCatching { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
-            }
-        },
-        // The model's tap by state (Settings' tile too): Android's notification settings on and off, the listener's page with access missing.
-        onDots = { onClick(context, dots) }
+        onUsage = usageTap.onTap,
+        onDots = dotsTap.onTap
     )
 }
 
@@ -139,6 +232,9 @@ fun guideTiles(
     home: Boolean,
     usage: Boolean,
     dots: DotsSummary,
+    /** Back from the access page without the access, the app guarded: the tile's value says where to allow it. */
+    restrictedUsage: Boolean = false,
+    restrictedDots: Boolean = false,
     leftHanded: Boolean = false,
     onLeftHanded: () -> Unit = {},
     onHome: () -> Unit = {},
@@ -162,14 +258,14 @@ fun guideTiles(
         ),
         SetupTile(
             id = "usage", name = usageName, title = usageTitle, icon = AppIcons.Update,
-            state = stringResource(if (usage) R.string.guide_allowed else R.string.guide_not_allowed),
+            state = stringResource(if (restrictedUsage) R.string.restricted_settings_app_info else if (usage) R.string.guide_allowed else R.string.guide_not_allowed),
             summary = stringResource(R.string.guide_usage_summary),
             done = usage, required = false,
             onClick = onUsage
         ),
         SetupTile(
             id = "dots", name = dotsName, title = dotsTitle, icon = AppIcons.Notifications,
-            state = summaryLabel(dots),
+            state = if (restrictedDots) stringResource(R.string.restricted_settings_app_info) else summaryLabel(dots),
             summary = stringResource(R.string.guide_dots_summary),
             // Done only while the dots show: off in Android's settings or the access missing is a step left (the model's summary says which).
             done = dots == DotsSummary.ON, required = false,
@@ -209,7 +305,9 @@ fun GuideScreen(
 ) {
     val store: SettingsStore = koinInject()
     // Read once: closing the guide sets setupDone, and the button must not turn to Done while it leaves.
-    val reopened = remember { store.current.setupDone }
+    // The button stays Start while the home role is left (point 42: the guide shows again at each start without it).
+    val context = LocalContext.current
+    val reopened = remember { store.current.setupDone && DefaultHome.held(context) }
     val steps = rememberSetupTiles()
     val finish = {
         store.update { it.copy(setupDone = true) }

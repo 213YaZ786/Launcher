@@ -207,6 +207,7 @@
     <string name="guide_on">On</string>
     <string name="guide_off">Off</string>
     <string name="done">Done</string>
+    <string name="restricted_settings_app_info">Allow restricted settings in App info</string>
 
     <!-- The model's Notification dots setting and its three states (res/values/strings.xml: notification_dots_title, notification_dots_desc_on,
          notification_dots_desc_off, title_missing_notification_access) -->

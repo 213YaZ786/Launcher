@@ -92,6 +92,7 @@ import com.yaz.launcher.data.settings.SettingsStore
 import com.yaz.launcher.data.settings.Swipe
 import com.yaz.launcher.data.settings.ThemeMode
 import com.yaz.launcher.feature.home.RotationHelper
+import com.yaz.launcher.feature.setup.rememberRestrictedTap
 import com.yaz.launcher.feature.setup.rememberSetupTiles
 import com.yaz.launcher.navigation.LocalReadableInset
 import com.yaz.launcher.navigation.WidthClass
@@ -337,6 +338,10 @@ fun SettingsContent(
     var openId by rememberSaveable { mutableStateOf("") }
     // The page's scroll, held here so a drag on the header drives it (FloatingFrame's `scroll`): the folded list on a phone, the chosen
     // section's page on a wide window (it starts at the top again for each section).
+    // Restricted settings (point 41): the guide's shared two-step tap for the listener's page.
+    val dotsTap = rememberRestrictedTap(dots == DotsSummary.ACCESS_NEEDED, { onSettingsChanged(context) == DotsSummary.ACCESS_NEEDED }) {
+        onClick(context, dots)
+    }
     val compactScroll = rememberScrollState()
     val detailScroll = rememberSaveable(sectionId, saver = ScrollState.Saver) { ScrollState(0) }
 
@@ -412,8 +417,9 @@ fun SettingsContent(
             // The model's Notification dots preference (pref_icon_badging), its three summaries as the tile's value; a tap opens Android's page.
             SettingsActionTile(
                 id = "dots", name = dotsName, title = dotsName, icon = AppIcons.Notifications,
-                value = summaryLabel(dots), summary = stringResource(R.string.settings_dots_summary),
-                onClick = { onClick(context, dots) }
+                value = if (dotsTap.notice) stringResource(R.string.restricted_settings_app_info) else summaryLabel(dots),
+                summary = stringResource(R.string.settings_dots_summary),
+                onClick = dotsTap.onTap
             ),
             // The model's pref_drawer_show_labels (default on).
             SettingsSwitchTile(
