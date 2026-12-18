@@ -67,7 +67,9 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -531,6 +533,38 @@ class LauncherScreenshotTest {
             Fixtures.withProfiles, ThemeMode.SYSTEM, HomeActions(), initial = Panel.LEFT,
             layout = PanelLayout(left = PanelKind.APPS, right = PanelKind.NONE)
         )
+    }
+
+    // The side panel scrolled with apps beyond on both ends (point 48): both ends fade, whatever the side and the direction. The grid is the
+    // one scrolling node of the page, scrolled by its own scroll-to-index action. Each picture by captureForDevice, from
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureForDevice
+    private fun scrollPanelTo(index: Int) {
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(index)
+    }
+
+    @Test
+    fun appsPanelFromTheLeftScrolled() {
+        val (deviceName, qualifiers) = devices.first()
+        captureForDevice(
+            qualifiers, "src/test/screenshots/apps_panel_left_scrolled_${deviceName}_light.png", false, false, false, false, Host.MAIN, { scrollPanelTo(12) }
+        ) {
+            HomeContent(
+                edgeNames, ThemeMode.SYSTEM, HomeActions(), initial = Panel.LEFT,
+                layout = PanelLayout(left = PanelKind.APPS, right = PanelKind.NONE)
+            )
+        }
+    }
+
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureForDevice
+    @Test
+    fun appsPanelFromTheRightScrolledRightToLeft() {
+        val (deviceName, qualifiers) = devices.first()
+        captureForDevice(
+            "ar-ldrtl-$qualifiers", "src/test/screenshots/apps_panel_scrolled_rtl_${deviceName}_light.png", false, false, false, false, Host.MAIN,
+            { scrollPanelTo(12) }
+        ) {
+            HomeContent(edgeNames, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT)
+        }
     }
 
     @Test
@@ -1291,6 +1325,24 @@ class LauncherScreenshotTest {
     fun guideFirstRun() {
         guideState(allowed = false)
         captureMultiDevice("guide_first_run", held = true) { GuideScreen(onFinish = {}) }
+    }
+
+    // The guide at 200 % scrolled mid way (point 48): its top and bottom fade under the bars. The 200 % font as captureMultiDevice sets it, from
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
+    @Test
+    fun guideScrolledAtTwiceTheFont() {
+        guideState(allowed = false)
+        val (_, qualifiers, fontScale) = edges.first()
+        val savedFontScale = RuntimeEnvironment.getFontScale()
+        try {
+            RuntimeEnvironment.setFontScale(fontScale)
+            captureForDevice(
+                qualifiers, "src/test/screenshots/guide_scrolled_edge_font200.png", false, false, true, false, Host.MAIN,
+                { compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 300f) } }
+            ) { GuideScreen(onFinish = {}) }
+        } finally {
+            if (RuntimeEnvironment.getFontScale() != savedFontScale) RuntimeEnvironment.setFontScale(savedFontScale)
+        }
     }
 
     @Test

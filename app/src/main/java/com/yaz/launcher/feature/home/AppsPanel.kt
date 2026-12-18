@@ -70,6 +70,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -321,18 +326,109 @@ fun AppsPanel(
                 // round with it: the first apps stay where they are, at the left of the right panel and at the right of the left one, and the
                 // drag that closes the panel still starts at the grid's start (HomeContent's gridAtStart is the same in both directions).
                 Column(Modifier.align(Alignment.Center).fillMaxWidth()) {
-                    LazyHorizontalGrid(
-                        rows = GridCells.Fixed(shownRows),
-                        state = grid,
-                        reverseLayout = (edge == Panel.LEFT) != (LocalLayoutDirection.current == LayoutDirection.Rtl),
-                        modifier = Modifier.fillMaxWidth().height(rowHeight * shownRows)
+                    val reversed = (edge == Panel.LEFT) != (LocalLayoutDirection.current == LayoutDirection.Rtl)
+                    // The grid's start lies on the left when the layout is reversed in right to left, or not reversed in left to right.
+                    val startOnLeft = reversed == (LocalLayoutDirection.current == LayoutDirection.Rtl)
+                    val lengthPx = with(density) { FADING_EDGE_LENGTH.toPx() }
+                    FadedEdgeBox(
+                        Modifier.fillMaxWidth().height(rowHeight * shownRows),
+                        left = { if (startOnLeft) getLeftFadingEdgeStrength(grid, lengthPx) else getRightFadingEdgeStrength(grid, lengthPx) },
+                        right = { if (startOnLeft) getRightFadingEdgeStrength(grid, lengthPx) else getLeftFadingEdgeStrength(grid, lengthPx) }
                     ) {
-                        appCells(pinned, state, profiles, currentStates, blocks, columnWidth, iconSize, actions)
+                        LazyHorizontalGrid(
+                            rows = GridCells.Fixed(shownRows),
+                            state = grid,
+                            reverseLayout = reversed,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            appCells(pinned, state, profiles, currentStates, blocks, columnWidth, iconSize, actions)
+                        }
                     }
                 }
             }
             }
         }
+    }
+}
+
+/**
+ * The length of a fading edge, 12 dp
+ * (https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/java/android/view/ViewConfiguration.java#L70).
+ */
+internal val FADING_EDGE_LENGTH = 12.dp
+
+/**
+ * The strength of the fade at the grid's start, as the left edge of
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/java/android/widget/HorizontalScrollView.java#getLeftFadingEdgeStrength
+ * the scroll over the length, 1 past it, 0 at rest. mScrollX is the first column's offset here; no item gives 0 as getChildCount() == 0.
+ */
+internal fun getLeftFadingEdgeStrength(grid: LazyGridState, length: Float): Float {
+    if (grid.layoutInfo.totalItemsCount == 0) return 0.0f
+    if (grid.firstVisibleItemIndex > 0) return 1.0f
+    if (grid.firstVisibleItemScrollOffset < length) return grid.firstVisibleItemScrollOffset / length
+    return 1.0f
+}
+
+/**
+ * The strength at the grid's end, as the right edge of
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/java/android/widget/HorizontalScrollView.java#getRightFadingEdgeStrength
+ * the span of content beyond the viewport's end over the length. The items' offsets are in the layout's own direction
+ * (LazyGridMeasuredItem.offset, mirrored only when placed), so a reversed grid and a right to left screen read the same. While the last
+ * item is not laid out, columns lie beyond: 1.
+ */
+internal fun getRightFadingEdgeStrength(grid: LazyGridState, length: Float): Float {
+    val info = grid.layoutInfo
+    if (info.totalItemsCount == 0) return 0.0f
+    val visible = info.visibleItemsInfo
+    if (visible.isEmpty() || visible.maxOf { it.index } < info.totalItemsCount - 1) return 1.0f
+    val rightEdge = info.viewportEndOffset - info.afterContentPadding
+    val span = visible.maxOf { it.offset.x + it.size.width } - rightEdge
+    if (span < length) return (span / length).coerceAtLeast(0f)
+    return 1.0f
+}
+
+/**
+ * Each side of the box fades where apps lie beyond it: an offscreen layer and a gradient drawn with BlendMode.DstIn, as
+ * https://raw.githubusercontent.com/android/snippets/main/compose/snippets/src/main/java/com/example/compose/snippets/graphics/GraphicsModifiersSnippets.kt#FadedEdgeBox
+ * with its gradient turned to the horizontal and placed at each end over [FADING_EDGE_LENGTH], its alpha at the edge 1 minus the
+ * strength ([left] and [right], 0 to 1, read when drawing, left and right whatever the direction of the screen: the kit's softTopEdge, turned).
+ * not ported: FadingLazyComments, ListCommentItem (platform: the snippet's preview content only)
+ */
+@Composable
+internal fun FadedEdgeBox(modifier: Modifier = Modifier, left: () -> Float, right: () -> Float, content: @Composable () -> Unit) {
+    Box(
+        modifier = modifier
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                val length = FADING_EDGE_LENGTH.toPx()
+                val l = left()
+                if (l > 0f) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0f to Color.Black.copy(alpha = 1f - l),
+                            1f to Color.Black,
+                            startX = 0f,
+                            endX = length
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
+                val r = right()
+                if (r > 0f) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0f to Color.Black,
+                            1f to Color.Black.copy(alpha = 1f - r),
+                            startX = size.width - length,
+                            endX = size.width
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
+            }
+    ) {
+        content()
     }
 }
 

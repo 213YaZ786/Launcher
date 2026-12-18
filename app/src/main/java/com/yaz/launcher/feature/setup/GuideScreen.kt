@@ -72,7 +72,12 @@ import com.yaz.launcher.feature.settings.onSettingsChanged
 import com.yaz.launcher.feature.settings.summaryLabel
 import com.yaz.launcher.feature.settings.updateUI
 import com.yaz.launcher.ui.component.OneHandedMode
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.platform.LocalDensity
+import com.yaz.launcher.feature.home.FADING_EDGE_LENGTH
 import com.yaz.launcher.feature.home.setInsets
+import com.yaz.launcher.ui.component.softBottomEdge
+import com.yaz.launcher.ui.component.softTopEdge
 import com.yaz.launcher.ui.component.LoadingMark
 import com.yaz.launcher.ui.component.SetupTile
 import com.yaz.launcher.ui.component.SetupTileGrid
@@ -329,6 +334,28 @@ fun GuideScreen(
 }
 
 /**
+ * The strength of the fade at the guide's top, as the top edge of
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/java/android/widget/ScrollView.java#getTopFadingEdgeStrength
+ * the scroll over the length, 1 past it.
+ */
+internal fun getTopFadingEdgeStrength(scroll: ScrollState, length: Float): Float {
+    if (scroll.maxValue == 0 && scroll.value == 0) return 0.0f
+    if (scroll.value < length) return scroll.value / length
+    return 1.0f
+}
+
+/**
+ * The strength at the guide's bottom, as the bottom edge of
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/java/android/widget/ScrollView.java#getBottomFadingEdgeStrength
+ * the span of content below the viewport over the length (the child's bottom less the scroll less the bottom edge is maxValue - value).
+ */
+internal fun getBottomFadingEdgeStrength(scroll: ScrollState, length: Float): Float {
+    val span = scroll.maxValue - scroll.value
+    if (span < length) return span / length
+    return 1.0f
+}
+
+/**
  * What the guide draws from the tiles it is given: the layout of SetupScreen (header, steps, footer with the one button), split from
  * [GuideScreen] so that a picture can be taken with fixed tiles, without the system checks.
  * Ported from WelcomeContent of
@@ -349,11 +376,20 @@ fun GuideContent(tiles: List<SetupTile>, reopened: Boolean, onStart: (origin: Of
     // The home is the wallpaper, so the guide brings its own ground (the glass kit's glassGround, as the apps' pages have).
     BoxWithConstraints(Modifier.fillMaxSize().glassGround(LocalGlass.current, MaterialTheme.colorScheme.background)) {
         val screen = maxHeight
+        val scrollState = rememberScrollState()
+        val density = LocalDensity.current
+        val statusBars = WindowInsets.statusBars
+        val navigationBars = WindowInsets.navigationBars
+        val lengthPx = with(density) { FADING_EDGE_LENGTH.toPx() }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                // The scroll runs under the status and the navigation bars: it fades at each, the kit's softTopEdge and softBottomEdge
+                // (FadedEdgeBox), their height the bar's inset, their strength ScrollView's.
+                .softTopEdge({ with(density) { statusBars.getTop(density).toDp() } }) { getTopFadingEdgeStrength(scrollState, lengthPx) }
+                .softBottomEdge({ with(density) { navigationBars.getBottom(density).toDp() } }) { getBottomFadingEdgeStrength(scrollState, lengthPx) }
+                .verticalScroll(scrollState)
                 // ActivityAllAppsContainerView.setInsets' left and right margins (feature/home/AppsPanel.kt's setInsets): clear of the side bars and the cut-out.
                 .setInsets()
         ) {
