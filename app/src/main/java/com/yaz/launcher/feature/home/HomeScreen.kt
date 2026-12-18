@@ -55,6 +55,8 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import com.yaz.launcher.ui.component.readableOver
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -78,6 +80,10 @@ import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import com.yaz.launcher.LocalWallpaperColors
+import com.yaz.launcher.ui.component.LABEL_CONTRAST
+import com.yaz.launcher.ui.component.calculateContrast
 import androidx.compose.ui.graphics.drawscope.translate
 import com.yaz.launcher.LocalWallpaperColorHints
 import com.yaz.launcher.supportsDarkText
@@ -707,8 +713,15 @@ fun HomeContent(
     val sysUiScrim = onInsetsChanged(windowInsets)
     val blurOn = rememberWindowBlur(progress)
     val chosen = panelOpacity.coerceIn(0, 100) / 100f
-    val dim = if (blurOn) chosen else maxOf(chosen, MIN_SCRIM_STRENGTH)
+    val chosenDim = if (blurOn) chosen else maxOf(chosen, MIN_SCRIM_STRENGTH)
     val scrim = MaterialTheme.colorScheme.surfaceDim
+    // Never under the chosen strength, as strong as the panels' text (onSurface) needs to reach LABEL_CONTRAST over the scrim on each of the
+    // wallpaper's colours (point 47); the chosen strength alone while the colours are unknown.
+    val wallpaperColors = LocalWallpaperColors.current
+    val onSurfaceInk = MaterialTheme.colorScheme.onSurface
+    val dim = remember(wallpaperColors, scrim, onSurfaceInk, chosenDim) { panelScrimStrength(scrim, onSurfaceInk, wallpaperColors, chosenDim) }
+    // What lies under the header's accent colours: the scrim at that strength over each wallpaper colour (the scrim alone while they are unknown).
+    val panelGrounds = remember(wallpaperColors, scrim, dim) { compositeGrounds(scrim, dim, wallpaperColors) }
 
     // The menu of a long press on the wallpaper: Wallpaper and Settings, as Trebuchet's OptionsPopupView.getOptions lists them, opened about the
     // touch as Launcher.showDefaultOptions(x, y) shows it: OptionsPopupView.show(this, getPopupTarget(x, y), getOptions(this), false), the
@@ -830,6 +843,7 @@ fun HomeContent(
 
     CompositionLocalProvider(
         LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+        LocalPanelGrounds provides panelGrounds,
         LocalIconStyle provides IconStyle(iconShape, themedIcons),
         LocalAppMarks provides marks,
         LocalHomeSignal provides homeSignal,
@@ -1321,6 +1335,144 @@ private fun panelName(kind: PanelKind): String = stringResource(if (kind == Pane
  * (https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.0/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java).
  */
 private const val MIN_SCRIM_STRENGTH = 1f
+
+private const val MIN_ALPHA_SEARCH_MAX_ITERATIONS = 10
+private const val MIN_ALPHA_SEARCH_PRECISION = 1
+
+/**
+ * Composites two potentially translucent colours over each other (ARGB ints), SRC_OVER, as androidx's ColorUtils does.
+ * https://raw.githubusercontent.com/androidx/androidx/androidx-main/core/core/src/main/java/androidx/core/graphics/ColorUtils.java#compositeColors
+ * not ported: calculateContrast (in app/src/main/java/com/yaz/launcher/ui/component/ZoneSurface.kt#calculateContrast)
+ * not ported: calculateLuminance (platform: Compose's Color.luminance gives it)
+ * not ported: circularInterpolate, colorToHSL, colorToLAB, colorToXYZ, constrain, distanceEuclidean, HSLToColor, pivotXyzComponent, getTempDouble3Array (platform: colour spaces the scrim never reads)
+ */
+internal fun compositeColors(foreground: Int, background: Int): Int {
+    val bgAlpha = background ushr 24
+    val fgAlpha = foreground ushr 24
+    val a = compositeAlpha(fgAlpha, bgAlpha)
+
+    val r = compositeComponent((foreground shr 16) and 0xFF, fgAlpha, (background shr 16) and 0xFF, bgAlpha, a)
+    val g = compositeComponent((foreground shr 8) and 0xFF, fgAlpha, (background shr 8) and 0xFF, bgAlpha, a)
+    val b = compositeComponent(foreground and 0xFF, fgAlpha, background and 0xFF, bgAlpha, a)
+
+    return (a shl 24) or (r shl 16) or (g shl 8) or b
+}
+
+// https://raw.githubusercontent.com/androidx/androidx/androidx-main/core/core/src/main/java/androidx/core/graphics/ColorUtils.java#compositeAlpha
+private fun compositeAlpha(foregroundAlpha: Int, backgroundAlpha: Int): Int =
+    0xFF - (((0xFF - backgroundAlpha) * (0xFF - foregroundAlpha)) / 0xFF)
+
+// https://raw.githubusercontent.com/androidx/androidx/androidx-main/core/core/src/main/java/androidx/core/graphics/ColorUtils.java#compositeComponent
+private fun compositeComponent(fgC: Int, fgA: Int, bgC: Int, bgA: Int, a: Int): Int {
+    if (a == 0) return 0
+    return ((0xFF * fgC * fgA) + (bgC * bgA * (0xFF - fgA))) / (a * 0xFF)
+}
+
+// https://raw.githubusercontent.com/androidx/androidx/androidx-main/core/core/src/main/java/androidx/core/graphics/ColorUtils.java#setAlphaComponent
+private fun setAlphaComponent(color: Int, alpha: Int): Int {
+    require(alpha in 0..255) { "alpha must be between 0 and 255." }
+    return (color and 0x00ffffff) or (alpha shl 24)
+}
+
+internal val LocalPanelGrounds = compositionLocalOf<List<Color>> { emptyList() }
+
+/**
+ * What lies under the panels' header: the [scrim] at [alpha] (0 to 1) composited on each opaque colour of [background], the scrim alone while none is known.
+ * https://raw.githubusercontent.com/androidx/androidx/androidx-main/core/core/src/main/java/androidx/core/graphics/ColorUtils.java#compositeColors
+ * not ported: calculateContrast (in app/src/main/java/com/yaz/launcher/ui/component/ZoneSurface.kt#calculateContrast)
+ * not ported: calculateLuminance (platform: Compose's Color.luminance gives it)
+ * not ported: circularInterpolate, colorToHSL, colorToLAB, colorToXYZ, constrain, distanceEuclidean, HSLToColor, pivotXyzComponent, getTempDouble3Array (platform: colour spaces the scrim never reads)
+ */
+internal fun compositeGrounds(scrim: Color, alpha: Float, background: List<Color>): List<Color> {
+    if (background.isEmpty()) return listOf(scrim.copy(alpha = 1f))
+    val foreground = setAlphaComponent(scrim.toArgb(), Math.round(alpha.coerceIn(0f, 1f) * 255f))
+    return background.map { Color(compositeColors(foreground, it.copy(alpha = 1f).toArgb())) }
+}
+
+/**
+ * The least alpha, in [0, 255], of the [scrim] colour that leaves [content] at [minContrastRatio] over the scrim composited on the opaque
+ * [wallpaper] colour, or -1 when even the opaque scrim does not; the binary search of androidx's ColorUtils.
+ * https://raw.githubusercontent.com/androidx/androidx/androidx-main/core/core/src/main/java/androidx/core/graphics/ColorUtils.java#calculateMinimumAlpha
+ * Adapted: the alpha moves on the background layer, the scrim under the text, where the original moves the foreground's (the contrast is the
+ * content's over compositeColors(scrim at the alpha, wallpaper)); the lower bound is [lowest], the alpha of the strength the user chose
+ * (known not to reach the ratio when the search is called), where the original starts at 0.
+ * not ported: calculateContrast (in app/src/main/java/com/yaz/launcher/ui/component/ZoneSurface.kt#calculateContrast)
+ * not ported: calculateLuminance (platform: Compose's Color.luminance gives it)
+ * not ported: circularInterpolate, colorToHSL, colorToLAB, colorToXYZ, constrain, distanceEuclidean, HSLToColor, pivotXyzComponent, getTempDouble3Array (platform: colour spaces the scrim never reads)
+ */
+internal fun calculateMinimumAlpha(scrim: Color, content: Color, wallpaper: Color, minContrastRatio: Double, lowest: Int = 0): Int {
+    val background = wallpaper.toArgb()
+    require((background ushr 24) == 255) { "background can not be translucent: #" + Integer.toHexString(background) }
+
+    // First lets check that a fully opaque scrim has sufficient contrast
+    var testBackground = compositeColors(setAlphaComponent(scrim.toArgb(), 255), background)
+    var testRatio = calculateContrast(content, Color(testBackground))
+    if (testRatio < minContrastRatio) {
+        // Fully opaque scrim does not have sufficient contrast, return error
+        return -1
+    }
+
+    // Binary search to find a value with the minimum value which provides sufficient contrast
+    var numIterations = 0
+    var minAlpha = lowest
+    var maxAlpha = 255
+
+    while (numIterations <= MIN_ALPHA_SEARCH_MAX_ITERATIONS &&
+        (maxAlpha - minAlpha) > MIN_ALPHA_SEARCH_PRECISION
+    ) {
+        val testAlpha = (minAlpha + maxAlpha) / 2
+
+        testBackground = compositeColors(setAlphaComponent(scrim.toArgb(), testAlpha), background)
+        testRatio = calculateContrast(content, Color(testBackground))
+
+        if (testRatio < minContrastRatio) {
+            minAlpha = testAlpha
+        } else {
+            maxAlpha = testAlpha
+        }
+
+        numIterations++
+    }
+
+    // Conservatively return the max of the range of possible alphas, which is known to pass.
+    return maxAlpha
+}
+
+/**
+ * The strength of the panels' scrim: [dim] (0 to 1) while [content] reaches [minContrastRatio] over the scrim at [dim] on every one of the
+ * [wallpapers] colours, else the largest of the least alphas calculateMinimumAlpha finds for the colours it falls short on, as a fraction.
+ * No wallpaper colour known: [dim]. A scrim that cannot reach it even opaque (-1) is drawn opaque, the best it gives.
+ */
+/**
+ * readableOver on the panels' scrim, which lies over several wallpaper colours: the weakest one for [foreground] is the background, then
+ * readableOver as it is: the [foreground] kept while it reaches [keep], else the better of it and [other], else [third] against that one.
+ * https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/main/java/com/yaz/dialer/ui/component/ZoneSurface.kt#readableOver
+ */
+internal fun readableOverPanel(
+    backgrounds: List<Color>,
+    foreground: Color,
+    other: Color,
+    ratio: Double,
+    third: Color? = null,
+    keep: Double = LABEL_CONTRAST,
+): Color {
+    val background = backgrounds.minByOrNull { calculateContrast(foreground, it) } ?: return foreground
+    return readableOver(background, foreground, other, ratio, third, keep)
+}
+
+internal fun panelScrimStrength(scrim: Color, content: Color, wallpapers: List<Color>, dim: Float, minContrastRatio: Double = LABEL_CONTRAST): Float {
+    val dimAlpha = (dim.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+    var strongest = dim
+    for (wallpaper in wallpapers) {
+        val opaque = wallpaper.copy(alpha = 1f)
+        // The scrim at the dim exactly, as the screen composites it.
+        val atDim = compositeColors(setAlphaComponent(scrim.toArgb(), (dim.coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(0, 255)), opaque.toArgb())
+        if (calculateContrast(content, Color(atDim)) >= minContrastRatio) continue
+        val least = calculateMinimumAlpha(scrim, content, opaque, minContrastRatio, dimAlpha)
+        strongest = maxOf(strongest, (if (least < 0) 255 else least) / 255f)
+    }
+    return strongest
+}
 
 // The part of the way to [end] that [offset] has covered, 0 to 1; 0 while the anchors are not set (NaN) or the end is the rest place.
 // Trebuchet's DepthController derives the blur from the state's progress the same way:

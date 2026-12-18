@@ -21,8 +21,8 @@ android {
         applicationId = "com.yaz.launcher"
         minSdk = 31
         targetSdk = 37
-        versionCode = 20261206
-        versionName = "2026.12.6"
+        versionCode = 20261207
+        versionName = "2026.12.7"
     }
 
     signingConfigs {
@@ -133,5 +133,6 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
+    testImplementation(libs.materialkolor.utilities)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

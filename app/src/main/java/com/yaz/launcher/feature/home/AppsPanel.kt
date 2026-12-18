@@ -106,6 +106,11 @@ import com.yaz.launcher.data.apps.LauncherState
 import com.yaz.launcher.data.apps.ProfileInfo
 import com.yaz.launcher.data.apps.ProfileKind
 import com.yaz.launcher.ui.component.ZoneSurface
+import com.yaz.launcher.ui.component.SIGN_CONTRAST
+import com.yaz.launcher.ui.component.readableOver
+import com.yaz.launcher.ui.component.washedGround
+import com.yaz.launcher.ui.glass.LocalGlass
+import com.yaz.launcher.ui.theme.zone
 import com.yaz.launcher.ui.icon.PanelIcons
 import com.yaz.launcher.ui.icon.toComposeShape
 import com.yaz.launcher.ui.component.ShadeInterpolation
@@ -462,7 +467,12 @@ private fun ProfileCell(
     // ground and the tint AppIcon passes to renderThemedIcon (Launcher3's ThemedIconDrawable, themed_icon_background_color and themed_icon_color,
     // https://github.com/LineageOS/android_frameworks_libs_systemui/blob/lineage-22.2/iconloaderlib/src/com/android/launcher3/icons/mono/ThemedIconDrawable.kt).
     val ground = if (style.themed) MaterialTheme.colorScheme.primaryContainer else null
-    val glyphTint = if (style.themed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
+    // Themed: the opaque Material pair stays. Not themed: primary on the zone the tile draws (glass on, zoneTint over the ground; off, the opaque
+    // zone tone), a sign kept while readable, else the better of primary and onSurface (readableOver, U25 a).
+    val look = LocalGlass.current
+    val scheme = MaterialTheme.colorScheme
+    val glyphTint = if (style.themed) scheme.onPrimaryContainer
+    else readableOver(if (look != null) washedGround(look.ground, look.zoneTint) else scheme.zone, scheme.primary, scheme.onSurface, SIGN_CONTRAST)
     val press = rememberIconPress()
     Box(modifier) {
         Column(

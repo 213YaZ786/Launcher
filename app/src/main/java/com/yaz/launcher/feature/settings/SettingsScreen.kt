@@ -97,6 +97,8 @@ import com.yaz.launcher.feature.setup.rememberSetupTiles
 import com.yaz.launcher.navigation.LocalReadableInset
 import com.yaz.launcher.navigation.WidthClass
 import com.yaz.launcher.ui.component.ChoiceDialog
+import com.yaz.launcher.ui.component.SIGN_CONTRAST
+import com.yaz.launcher.ui.component.readableOver
 import com.yaz.launcher.ui.component.FloatingFrame
 import com.yaz.launcher.ui.component.FloatingTop
 import com.yaz.launcher.ui.component.GlassSlider
@@ -761,7 +763,7 @@ private fun ShapeDialog(title: String, chosen: IconShape, onPick: (IconShape) ->
                         shape = CircleShape,
                         accent = picked,
                         // Without glass the accent wash does not show: a ring in the accent marks the chosen one (ZoneSurface draws it only then).
-                        border = if (picked) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                        border = if (picked) BorderStroke(2.dp, readableOver(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimaryContainer, SIGN_CONTRAST)) else null,
                         onClick = {
                             haptics.tick()
                             onPick(shape)

@@ -36,6 +36,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import java.util.concurrent.Executors
@@ -109,7 +110,8 @@ class MainActivity : ComponentActivity() {
         val systemUiController = SystemUiController(window, window.decorView)
         setContent {
             CompositionLocalProvider(
-                LocalWallpaperColorHints provides hintsOfWallpaper.hints, LocalSystemUiController provides systemUiController,
+                LocalWallpaperColorHints provides hintsOfWallpaper.hints, LocalWallpaperColors provides hintsOfWallpaper.colors,
+                LocalSystemUiController provides systemUiController,
                 LocalHomeKeys provides homeKeys
             ) {
                 AppSurface { LauncherApp(homeSignal, homeAnimated, screenOffSignal, appsTab) { appsTab = null } }
@@ -373,6 +375,18 @@ private class ScreenOnTracker(private val mContext: Context, private val listene
 /** The system wallpaper's colour hints (WallpaperColors.getColorHints), read by the home screen to choose its bars' icons. */
 val LocalWallpaperColorHints = compositionLocalOf { 0 }
 
+/** The system wallpaper's primary, secondary and tertiary colours (WallpaperColors), opaque; empty while they are unknown. Read by the panels' scrim. */
+val LocalWallpaperColors = compositionLocalOf<List<Color>> { emptyList() }
+
+/**
+ * WallpaperColors' getPrimaryColor, getSecondaryColor and getTertiaryColor (the last two may be null) as opaque Compose colours; empty for null.
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/java/android/app/WallpaperColors.java#getPrimaryColor
+ */
+fun getPrimaryColor(wallpaperColors: WallpaperColors?): List<Color> =
+    if (wallpaperColors == null) emptyList()
+    else listOfNotNull(wallpaperColors.primaryColor, wallpaperColors.secondaryColor, wallpaperColors.tertiaryColor)
+        .map { Color(it.toArgb()).copy(alpha = 1f) }
+
 /** The controller of the bars' icons of the activity's window, null where there is no activity (previews, tests). */
 val LocalSystemUiController = staticCompositionLocalOf<SystemUiController?> { null }
 
@@ -387,6 +401,10 @@ class WallpaperColorHints(private val context: Context) : AutoCloseable {
     var hints: Int by mutableIntStateOf(0)
         private set
 
+    /** The wallpaper's primary, secondary and tertiary colours, updated by the same listener as [hints]. */
+    var colors: List<Color> by mutableStateOf(emptyList())
+        private set
+
     private val wallpaperManager
         get() = context.getSystemService(WallpaperManager::class.java)!!
 
@@ -394,7 +412,9 @@ class WallpaperColorHints(private val context: Context) : AutoCloseable {
     private val onColorsChangedListener = OnColorsChangedListener { colors, which -> onColorsChanged(colors, which) }
 
     init {
-        hints = wallpaperManager.getWallpaperColors(FLAG_SYSTEM)?.colorHints ?: 0
+        val first = wallpaperManager.getWallpaperColors(FLAG_SYSTEM)
+        hints = first?.colorHints ?: 0
+        this.colors = getPrimaryColor(first)
         uiHelperExecutor.execute {
             wallpaperManager.addOnColorsChangedListener(onColorsChangedListener, Handler(Looper.getMainLooper()))
         }
@@ -406,6 +426,10 @@ class WallpaperColorHints(private val context: Context) : AutoCloseable {
             val newHints = colors?.colorHints ?: 0
             if (newHints != hints) {
                 hints = newHints
+            }
+            val newColors = getPrimaryColor(colors)
+            if (newColors != this.colors) {
+                this.colors = newColors
             }
         }
     }

@@ -45,6 +45,11 @@ import com.yaz.launcher.feature.common.ListFrame
 import com.yaz.launcher.feature.common.ListRow
 import com.yaz.launcher.navigation.LocalReadableInset
 import com.yaz.launcher.ui.component.EmptyZone
+import com.yaz.launcher.ui.component.SIGN_CONTRAST
+import com.yaz.launcher.ui.component.readableOver
+import com.yaz.launcher.ui.component.washedGround
+import com.yaz.launcher.ui.glass.LocalGlass
+import com.yaz.launcher.ui.theme.zone
 import com.yaz.launcher.ui.component.PillItem
 import com.yaz.launcher.ui.component.PillMenu
 import com.yaz.launcher.ui.component.PillMotion
@@ -181,7 +186,13 @@ private fun ActivityItem(activity: ActivityModel, pinned: Boolean, onLaunch: (La
             third = if (activity.launchable) null else stringResource(R.string.activities_closed),
             enabled = activity.launchable,
             trailing = if (pinned) {
-                { Icon(PanelIcons.PushPin, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp)) }
+                {
+                    // The row is a zone: glass on, its zoneTint over the page's ground; off, the opaque zone tone (readableOver, U25 a).
+                    val look = LocalGlass.current
+                    val scheme = MaterialTheme.colorScheme
+                    val under = if (look != null) washedGround(look.ground, look.zoneTint) else scheme.zone
+                    Icon(PanelIcons.PushPin, contentDescription = null, tint = readableOver(under, scheme.primary, scheme.onSurface, SIGN_CONTRAST), modifier = Modifier.size(20.dp))
+                }
             } else null,
             onLongClick = menu::open,
             onClick = { onLaunch(launchSource.getActivityLaunchOptions()) }

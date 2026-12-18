@@ -140,6 +140,12 @@ import com.yaz.launcher.ui.component.OneHandedMode
 import com.yaz.launcher.ui.component.PageGutter
 import com.yaz.launcher.ui.component.ReadableMinSize
 import com.yaz.launcher.ui.component.ZoneSurface
+import com.yaz.launcher.ui.component.LABEL_CONTRAST
+import com.yaz.launcher.ui.component.SIGN_CONTRAST
+import com.yaz.launcher.ui.component.readableOver
+import com.yaz.launcher.ui.component.washedGround
+import com.yaz.launcher.ui.glass.LocalGlass
+import com.yaz.launcher.ui.theme.zone
 import com.yaz.launcher.ui.component.rememberHaptics
 import com.yaz.launcher.ui.icon.AppIcons
 import java.text.NumberFormat
@@ -495,7 +501,11 @@ fun PanelHeader(
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (showMissed && dialerName != null) {
                     Capsule(stringResource(R.string.header_missed_calls, missed), shown, Modifier.weight(1f), onClick = { haptics.tick(); onOpen(dialerName) }) {
-                        Icon(AppIcons.PhoneMissed, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                        // The capsule is a zone: glass on, its zoneTint over the page's ground; off, the opaque zone tone.
+                        val look = LocalGlass.current
+                        val scheme = MaterialTheme.colorScheme
+                        val under = if (look != null) washedGround(look.ground, look.zoneTint) else scheme.zone
+                        Icon(AppIcons.PhoneMissed, contentDescription = null, tint = readableOver(under, scheme.error, scheme.onSurface, SIGN_CONTRAST))
                         Text(countText(missed), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 6.dp))
                     }
                 }
@@ -551,12 +561,17 @@ private fun Capsule(description: String, enabled: Boolean, modifier: Modifier, o
 @Composable
 private fun BatteryPill(battery: BatteryState, locale: java.util.Locale, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    val (fill, onFill) = when {
+    val (wantedFill, wantedOnFill) = when {
         battery.charging -> colors.primary to colors.onPrimary
         battery.saver -> colors.tertiary to colors.onTertiary
         battery.percent <= 20 -> colors.error to colors.onError
         else -> colors.onSurface to colors.surface
     }
+    // The header sits straight on the panels' scrim (surfaceDim over the wallpaper): the fill is a sign there, kept while readable, else the
+    // better of itself and onSurface (readableOver, U25 a); the number takes its own on-colour only on the role's fill, else the page's surface.
+    val grounds = LocalPanelGrounds.current.ifEmpty { listOf(colors.surfaceDim) }
+    val fill = readableOverPanel(grounds, wantedFill, colors.onSurface, SIGN_CONTRAST)
+    val onFill = if (fill == wantedFill) wantedOnFill else colors.surface
     val outline = colors.onSurface
     val track = outline.copy(alpha = 0.25f)
     val corner = MaterialTheme.shapes.medium.topStart
@@ -579,7 +594,7 @@ private fun BatteryPill(battery: BatteryState, locale: java.util.Locale, modifie
         battery.percent
     )
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.semantics { contentDescription = description }) {
-        if (battery.charging) Icon(AppIcons.Bolt, contentDescription = null, tint = colors.primary)
+        if (battery.charging) Icon(AppIcons.Bolt, contentDescription = null, tint = readableOverPanel(grounds, colors.primary, colors.onSurface, SIGN_CONTRAST))
         Box(
             Modifier
                 .widthIn(min = 48.dp)
@@ -662,7 +677,11 @@ private fun BatteryPill(battery: BatteryState, locale: java.util.Locale, modifie
 private fun VariableDayDate(currentTime: Date, locale: Locale, hijri: Boolean, special: String?, modifier: Modifier = Modifier) {
     val longerPattern = if (hijri) HIJRI_LONGER_PATTERN else GREGORIAN_LONGER_PATTERN
     val shorterPattern = if (hijri) HIJRI_SHORTER_PATTERN else GREGORIAN_SHORTER_PATTERN
-    val tertiary = MaterialTheme.colorScheme.tertiary
+    // On the panels' scrim straight (surfaceDim over the wallpaper), a text: readableOver at LABEL_CONTRAST (U25 a).
+    val tertiary = readableOverPanel(
+        LocalPanelGrounds.current.ifEmpty { listOf(MaterialTheme.colorScheme.surfaceDim) },
+        MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.onSurface, LABEL_CONTRAST
+    )
     val calendar = remember(locale, hijri) {
         if (hijri) GlanceDate.hijriCalendar(currentTime.time, locale) else GregorianCalendar(ULocale.forLocale(locale))
     }
