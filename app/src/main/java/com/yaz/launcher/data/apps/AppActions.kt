@@ -306,13 +306,13 @@ object AppActions {
 
     /**
      * The intent sender that opens the private space's settings: LauncherApps.getPrivateSpaceSettingsIntent, null when there is none
-     * (Android before 15, or no private space)
+     * (Android before 16, where the SDK records it since API 36, or no private space)
      * (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/quickstep/src/com/android/launcher3/uioverrides/SystemApiWrapper.kt#getPrivateSpaceSettingsIntent).
      * Trebuchet wraps it in a ProxyActivityStarter intent and tests the allowPrivateProfile and enablePrivateSpace flags: the call itself
      * answers null (or refuses) without them.
      */
     fun getPrivateSpaceSettingsIntent(context: Context): IntentSender? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return null
         return runCatching { context.getSystemService(LauncherApps::class.java)?.privateSpaceSettingsIntent }.getOrNull()
     }
 
@@ -453,10 +453,16 @@ object AppActions {
             // (PackageManager.queryIntentActivities with MATCH_SYSTEM_ONLY | MATCH_DEFAULT_ONLY,
             // https://developer.android.com/reference/android/content/pm/PackageManager#queryIntentActivities(android.content.Intent,%20android.content.pm.PackageManager.ResolveInfoFlags)).
             // None found: the intent starts as it is.
-            val picker = context.packageManager.queryIntentActivities(
-                intent,
-                PackageManager.ResolveInfoFlags.of((PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY).toLong())
-            ).firstOrNull()?.activityInfo?.packageName
+            // The ResolveInfoFlags form is API 33 (PackageManager's documented pair): the int form below it on Android 12 and 12L.
+            val matchFlags = PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY
+            val picker = (
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(matchFlags.toLong()))
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.queryIntentActivities(intent, matchFlags)
+                }
+                ).firstOrNull()?.activityInfo?.packageName
             if (picker != null) intent.setPackage(picker)
             context.startActivity(intent)
         }

@@ -14,6 +14,7 @@ import android.content.res.Configuration
 import android.util.Log
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.yaz.launcher.ui.component.BoldButton
 import com.yaz.launcher.ui.component.EmptyZone
@@ -632,7 +633,8 @@ private const val TAG = "WorkPausedCard"
  */
 @Composable
 private fun WorkPausedCard(profile: ProfileInfo, actions: HomeActions, modifier: Modifier = Modifier) {
-    val mActivityContext = LocalContext.current
+    // https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/ui/ui-lint/src/main/java/androidx/compose/ui/lint/LocalContextResourcesConfigurationReadDetector.kt#LocalContextConfigurationRead
+    val configuration = LocalConfiguration.current
     val title = stringResource(R.string.work_apps_paused_title)
     val body = stringResource(R.string.work_apps_paused_body)
     val mBtn = stringResource(R.string.work_apps_enable_btn_text)
@@ -642,7 +644,7 @@ private fun WorkPausedCard(profile: ProfileInfo, actions: HomeActions, modifier:
         actions.setQuiet(profile, false)
     }
     // onLayout: "getLayoutParams().height = orientation == ORIENTATION_PORTRAIT ? MATCH_PARENT : WRAP_CONTENT"
-    val orientation = mActivityContext.resources.configuration.orientation
+    val orientation = configuration.orientation
     val height = if (orientation == Configuration.ORIENTATION_PORTRAIT) Modifier.fillMaxHeight() else Modifier.wrapContentHeight()
     Column(modifier.then(height), Arrangement.Center, Alignment.CenterHorizontally) {
         Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)

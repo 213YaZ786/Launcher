@@ -8,7 +8,7 @@ package com.yaz.launcher.feature.common
 //   the title and a second line, its whole width the tap target and long press, sinking under the finger (Pop.kt); the corners are Material 3's
 //   ExtraLarge (the pane/card role, never a hand-written radius). A row that cannot be used is greyed and takes no tap.
 import androidx.compose.foundation.gestures.ScrollableState
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -45,7 +45,8 @@ val ListWidth = 640.dp
 fun ListFrame(title: String, scroll: ScrollableState, content: @Composable (PaddingValues) -> Unit) {
     // The ground fills the window; the frame keeps clear of the side bars and the cut-out (ActivityAllAppsContainerView.setInsets' margins,
     // feature/home/AppsPanel.kt's setInsets: the same container margins for the lists of Hidden apps and Activities).
-    BoxWithConstraints(Modifier.fillMaxSize().glassGround(LocalGlass.current, MaterialTheme.colorScheme.background).setInsets()) {
+    // https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/foundation/foundation-lint/src/main/java/androidx/compose/foundation/lint/BoxWithConstraintsDetector.kt#UnusedBoxWithConstraintsScope
+    Box(Modifier.fillMaxSize().glassGround(LocalGlass.current, MaterialTheme.colorScheme.background).setInsets()) {
         FloatingFrame(
             bottom = 0.dp,
             scroll = scroll,

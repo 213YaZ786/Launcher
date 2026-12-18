@@ -104,7 +104,8 @@ class AppsRepository(
      * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/model/ModelInitializer.kt#L93-L100)
      */
     internal fun setArchiveCompatibility(sdk: Int, apply: (LauncherApps.ArchiveCompatibilityParams) -> Unit) {
-        if (sdk >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        // [sdk] is the parameter the tests set; the same check on the running system is the one lint reads (API 35 classes below).
+        if (sdk >= Build.VERSION_CODES.VANILLA_ICE_CREAM && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             apply(
                 LauncherApps.ArchiveCompatibilityParams().apply {
                     setEnableUnarchivalConfirmation(false)

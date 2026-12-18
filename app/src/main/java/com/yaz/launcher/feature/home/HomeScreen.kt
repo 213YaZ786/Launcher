@@ -109,6 +109,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalResources
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -248,6 +249,8 @@ fun HomeScreen(
     val deepShortcuts by model.deepShortcuts.collectAsState()
     val settings by store.settings.collectAsState()
     val context = LocalContext.current
+    // https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/ui/ui-lint/src/main/java/androidx/compose/ui/lint/LocalContextResourcesConfigurationReadDetector.kt#LocalContextGetResourceValueCall
+    val resources = LocalResources.current
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     // The guide, at the first start, is drawn over this screen by LauncherApp (Home opens from its Start button); again from Settings, About
@@ -304,7 +307,7 @@ fun HomeScreen(
             startShortcut = { shortcut, source ->
                 val start = { starts.startActivitySafely { if (!AppShortcuts.onClickAppShortcut(context, shortcut, source)) haptics.reject() } }
                 if (shortcut.`package` in store.current.protectedApps) {
-                    lineageUtils.showLockScreen(context, context.getString(R.string.hidden_title)) { start() }
+                    lineageUtils.showLockScreen(context, resources.getString(R.string.hidden_title)) { start() }
                 } else {
                     start()
                 }
@@ -386,7 +389,7 @@ fun HomeScreen(
                     }
                 }
                 if (pin.packageName in store.current.protectedApps) {
-                    lineageUtils.showLockScreen(context, context.getString(R.string.hidden_title)) { start() }
+                    lineageUtils.showLockScreen(context, resources.getString(R.string.hidden_title)) { start() }
                 } else {
                     start()
                 }

@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import com.yaz.launcher.ui.component.LoadingMark
 import androidx.compose.ui.res.stringResource
@@ -80,6 +81,8 @@ internal fun ActivitiesScreen(
     val state by model.state.collectAsState()
     val settings by store.settings.collectAsState()
     val context = LocalContext.current
+    // https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/ui/ui-lint/src/main/java/androidx/compose/ui/lint/LocalContextResourcesConfigurationReadDetector.kt#LocalContextGetResourceValueCall
+    val resources = LocalResources.current
     val haptics = rememberHaptics()
     val lineageUtils = LocalLineageUtils.current
     val list = rememberLazyListState()
@@ -151,7 +154,7 @@ internal fun ActivitiesScreen(
                                         }
                                     }
                                     if (activity.packageName in settings.protectedApps) {
-                                        lineageUtils.showLockScreen(context, context.getString(R.string.hidden_title)) { start() }
+                                        lineageUtils.showLockScreen(context, resources.getString(R.string.hidden_title)) { start() }
                                     } else {
                                         start()
                                     }
