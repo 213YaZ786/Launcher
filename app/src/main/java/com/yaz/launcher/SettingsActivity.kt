@@ -21,10 +21,19 @@ import android.text.TextUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.PathEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -140,9 +149,50 @@ fun SettingsWindow(content: @Composable () -> Unit) {
     }
 }
 
+// https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/res/res/interpolator/fast_out_extra_slow_in.xml
+// pathInterpolator, pathData "M 0,0 C 0.05, 0, 0.133333, 0.06, 0.166666, 0.4 C 0.208333, 0.82, 0.25, 1, 1, 1"
+internal val fast_out_extra_slow_in: Easing = PathEasing(
+    Path().apply {
+        moveTo(0f, 0f)
+        cubicTo(0.05f, 0f, 0.133333f, 0.06f, 0.166666f, 0.4f)
+        cubicTo(0.208333f, 0.82f, 0.25f, 1f, 1f, 1f)
+    }
+)
+
+// https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/res/res/anim/activity_open_enter.xml
+// not ported: extend (the platform's edge extension of a window animation, no Compose counterpart)
+internal const val activity_open_enter_fromXDelta = 96
+internal const val activity_open_enter_toXDelta = 0
+internal val activity_open_enter_alpha = tween<Float>(durationMillis = 83, delayMillis = 50, easing = LinearEasing) // fromAlpha 0, toAlpha 1.0, startOffset 50, duration 83
+internal val activity_open_enter_translate = tween<IntOffset>(durationMillis = 450, easing = fast_out_extra_slow_in)
+
+// https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/res/res/interpolator/standard_accelerate.xml
+// controlX1 0.3, controlY1 0, controlX2 1, controlY2 1 (the cubic-bezier of the exit's alpha, 1.0 to 1.0)
+internal val standard_accelerate: Easing = CubicBezierEasing(0.3f, 0f, 1f, 1f)
+
+// https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/res/res/anim/activity_open_exit.xml
+// not ported: extend (the platform's edge extension of a window animation, no Compose counterpart)
+internal const val activity_open_exit_fromXDelta = 0
+internal const val activity_open_exit_toXDelta = -96
+internal val activity_open_exit_alpha = tween<Float>(durationMillis = 450, delayMillis = 0, easing = standard_accelerate) // fromAlpha 1.0, toAlpha 1.0, startOffset 0
+internal val activity_open_exit_translate = tween<IntOffset>(durationMillis = 450, easing = fast_out_extra_slow_in)
+
+// https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/res/res/anim/activity_close_enter.xml
+// not ported: extend (the platform's edge extension of a window animation, no Compose counterpart)
+internal const val activity_close_enter_fromXDelta = -96
+internal const val activity_close_enter_toXDelta = 0
+internal val activity_close_enter_alpha = tween<Float>(durationMillis = 450, delayMillis = 0, easing = LinearEasing) // fromAlpha 1.0, toAlpha 1.0, startOffset 0
+internal val activity_close_enter_translate = tween<IntOffset>(durationMillis = 450, easing = fast_out_extra_slow_in)
+
+// https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/res/res/anim/activity_close_exit.xml
+// not ported: extend (the platform's edge extension of a window animation, no Compose counterpart)
+internal const val activity_close_exit_fromXDelta = 0
+internal const val activity_close_exit_toXDelta = 96
+internal val activity_close_exit_alpha = tween<Float>(durationMillis = 83, delayMillis = 35, easing = LinearEasing) // fromAlpha 1.0, toAlpha 0.0, startOffset 35, duration 83
+internal val activity_close_exit_translate = tween<IntOffset>(durationMillis = 450, easing = fast_out_extra_slow_in)
+
 /**
- * The pages, from the root [args] name (Settings when none), with the motion the app had between them: SMS's transitions on Material 3
- * Expressive's motion scheme, opening scales up from 0.94 and fades in, going back scales down and fades out. No back arrow on Settings, Hidden
+ * The pages, from the root [args] name (Settings when none), with the platform's activity transitions between them (point 43). No back arrow on Settings, Hidden
  * apps and Activities: the system's Back (PlainBack after the NavHost, predictive back off) leaves them, and leaves the window from its first page.
  * not ported: instant (the home's signals, MainActivity's; this window has none)
  */
@@ -152,14 +202,29 @@ fun SettingsApp(args: Bundle = Bundle()) {
     val root = remember(args) { args.getString(SettingsActivity.EXTRA_FRAGMENT_ROOT_KEY)?.takeIf { it in ROOTS } ?: Routes.SETTINGS }
     // Activities opened as the root takes its package from the args: the route's default argument.
     val packageName = remember(args) { args.getString(Routes.PACKAGE).orEmpty() }
-    val motion = MaterialTheme.motionScheme
+    // The XML's dp read at this screen's density, as https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/res/res/anim/activity_open_enter.xml
+    // writes its fromXDelta (96dp). The platform does not mirror a translate in right-to-left, so neither do these offsets.
+    // The system removing animations (ANIMATOR_DURATION_SCALE 0) is honoured by Compose's own clock: no code.
+    val density = LocalDensity.current
     NavHost(
         nav,
         startDestination = root,
-        enterTransition = { scaleIn(initialScale = 0.94f, animationSpec = motion.defaultSpatialSpec()) + fadeIn(animationSpec = motion.defaultEffectsSpec()) },
-        exitTransition = { fadeOut(animationSpec = motion.defaultEffectsSpec()) },
-        popEnterTransition = { fadeIn(animationSpec = motion.defaultEffectsSpec()) },
-        popExitTransition = { scaleOut(targetScale = 0.94f, animationSpec = motion.defaultSpatialSpec()) + fadeOut(animationSpec = motion.defaultEffectsSpec()) }
+        enterTransition = {
+            slideInHorizontally(activity_open_enter_translate) { with(density) { activity_open_enter_fromXDelta.dp.roundToPx() } } +
+                fadeIn(activity_open_enter_alpha, initialAlpha = 0f)
+        },
+        exitTransition = {
+            slideOutHorizontally(activity_open_exit_translate) { with(density) { activity_open_exit_toXDelta.dp.roundToPx() } } +
+                fadeOut(activity_open_exit_alpha, targetAlpha = 1.0f)
+        },
+        popEnterTransition = {
+            slideInHorizontally(activity_close_enter_translate) { with(density) { activity_close_enter_fromXDelta.dp.roundToPx() } } +
+                fadeIn(activity_close_enter_alpha, initialAlpha = 1.0f)
+        },
+        popExitTransition = {
+            slideOutHorizontally(activity_close_exit_translate) { with(density) { activity_close_exit_toXDelta.dp.roundToPx() } } +
+                fadeOut(activity_close_exit_alpha, targetAlpha = 0.0f)
+        }
     ) {
         composable(Routes.SETTINGS) {
             SettingsScreen(

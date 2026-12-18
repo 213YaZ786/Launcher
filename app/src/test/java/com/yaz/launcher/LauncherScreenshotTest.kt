@@ -1234,6 +1234,26 @@ class LauncherScreenshotTest {
         }
     }
 
+    // Point 43: Hidden apps opening as the platform opens an activity, from
+    // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/res/res/anim/activity_open_enter.xml
+    // at 50 ms (the new page's alpha still 0, its start offset), 133 ms (the alpha done, the slide under way) and 450 ms (at rest), the clock held
+    // as settingsFolding holds it.
+    private val pageTimes = listOf(50L, 133L, 450L)
+
+    @Test
+    fun settingsPageOpening() {
+        RuntimeEnvironment.setQualifiers(devices.first().second)
+        setTheme(darkMode = false)
+        showApp(Host.SETTINGS, pictures++) { SettingsWindow { SettingsApp() } }
+        compose.waitForIdle()
+        act("Layout")
+        compose.waitForIdle()
+        recordVideo {
+            act("Hidden apps")
+            frames("settings_page_open", pageTimes)
+        }
+    }
+
     // ---- The guide: the real screen, its tiles read from the system as the app reads them.
 
     private fun guideState(allowed: Boolean) {
