@@ -28,6 +28,14 @@ object NotificationDots {
     /** The apps with a dot now. Empty while the listener is not bound (access not granted, or dots turned off in Android's settings). */
     val keys: StateFlow<Set<DotKey>> = _keys.asStateFlow()
 
+    private val _dotCounts = MutableStateFlow<Map<DotKey, Int>>(emptyMap())
+
+    /**
+     * DotInfo.getNotificationCount of each dot, by app and profile: what BubbleTextView.applyDotState reads for the cell's description
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/BubbleTextView.java#applyDotState).
+     */
+    val dotCounts: StateFlow<Map<DotKey, Int>> = _dotCounts.asStateFlow()
+
     private val _counts = MutableStateFlow<Map<String, Int>>(emptyMap())
 
     /**
@@ -52,6 +60,7 @@ object NotificationDots {
     private fun updateNotificationDots() {
         val mine = Process.myUserHandle()
         _keys.value = packageUserToDotInfos.keys.toSet()
+        _dotCounts.value = packageUserToDotInfos.mapValues { (_, dot) -> dot.totalCount }
         // The count of a package: its owner's notifications, each Notification.number or 1 (DotInfo's total).
         _counts.value = packageUserToDotInfos.filterKeys { it.user == mine }.entries.associate { (key, dot) -> key.packageName to dot.totalCount }
     }

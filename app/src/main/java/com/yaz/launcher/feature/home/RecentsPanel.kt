@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,11 +55,12 @@ import com.yaz.launcher.ui.component.PillMenu
 import com.yaz.launcher.ui.component.PillMotion
 import com.yaz.launcher.ui.component.PillPlacement
 import com.yaz.launcher.ui.component.ReadableMinSize
-import com.yaz.launcher.ui.component.entrancePop
+import com.yaz.launcher.ui.component.iconClickable
+import com.yaz.launcher.ui.component.rememberIconPress
+import androidx.compose.foundation.lazy.grid.items
 import com.yaz.launcher.ui.component.lineBreakParts
 import com.yaz.launcher.ui.component.rememberHaptics
 import com.yaz.launcher.ui.component.rememberPillMenu
-import com.yaz.launcher.ui.component.sinkClickable
 import com.yaz.launcher.ui.icon.AppIcons
 import com.yaz.launcher.ui.icon.PanelIcons
 
@@ -75,7 +75,6 @@ private enum class Dismiss { REST, GONE }
 fun RecentsPanel(
     state: LauncherState,
     actions: HomeActions,
-    seen: MutableSet<String>,
     /** The screen's one icon size in px, HomeContent's updateAllAppsIconSize (BubbleTextView's DISPLAY_PREDICTION_ROW takes allAppsIconSizePx too). */
     allAppsIconSizePx: Int,
     modifier: Modifier = Modifier,
@@ -145,9 +144,9 @@ fun RecentsPanel(
                         verticalArrangement = Arrangement.Center,
                         userScrollEnabled = false
                     ) {
-                        itemsIndexed(shown, key = { _, entry -> entry.listKey() }) { index, entry ->
+                        items(shown, key = { entry -> entry.listKey() }) { entry ->
                             Box(animateAlphaOfIcons().fillMaxWidth().heightIn(min = rowHeight), contentAlignment = Alignment.TopCenter) {
-                                RecentCell(entry, iconSize, actions, seen, index, Modifier.fillMaxWidth())
+                                RecentCell(entry, iconSize, actions, Modifier.fillMaxWidth())
                             }
                         }
                     }
@@ -163,7 +162,7 @@ fun RecentsPanel(
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RecentCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, seen: MutableSet<String>, index: Int, modifier: Modifier = Modifier) {
+private fun RecentCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, modifier: Modifier = Modifier) {
     val haptics = rememberHaptics()
     val menu = rememberPillMenu()
     CloseOnHome(menu)
@@ -193,9 +192,11 @@ private fun RecentCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, seen
         PillItem(PanelIcons.VisibilityOff, hide, PillMotion.WIGGLE) { actions.hide(entry) },
         PillItem(AppIcons.Warning, stop, PillMotion.WIGGLE, danger = true) { actions.appInfo(entry, launchSource.getActivityLaunchOptions()) }
     )
+    val press = rememberIconPress()
+    // LauncherAccessibilityDelegate.getSupportedActions: the cell's custom actions (point 32).
+    val supportedActions = getSupportedActions(entry, entry, actions) { menu.open() }
     Box(
         modifier
-            .entrancePop(seen, "recent/" + entry.listKey(), index)
             .onSizeChanged { height = it.height }
             .graphicsLayer {
                 val offset = drag.offsetOrZero()
@@ -211,12 +212,13 @@ private fun RecentCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, seen
                 .anchoredDraggable(drag, Orientation.Vertical)
                 .then(launchSource.cell)
                 // The long click's label for TalkBack, as BubbleTextView.onInitializeAccessibilityNodeInfo gives an app's one; the action is
-                // sinkClickable's (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/BubbleTextView.java#L535-L545).
+                // iconClickable's, with no click label as BubbleTextView sets none (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/BubbleTextView.java#L535-L545).
                 .semantics { contentDescription = description; onLongClick(label = options, action = null) }
-                .sinkClickable(label = description, onLongClick = menu::open, onClick = { actions.launchFrom(entry, launchSource.getActivityLaunchOptions()) })
+                .then(supportedActions)
+                .iconClickable(press, onLongClick = menu::open, onClick = { actions.launchFrom(entry, launchSource.getActivityLaunchOptions()) })
                 .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
         ) {
-            AppIcon(entry, iconSize, launchSource.iconBounds.then(menu.iconBounds))
+            AppIcon(entry, iconSize, launchSource.iconBounds.then(menu.iconBounds).then(press.icon), forceHideDot = menu.shown && !menu.leaving)
             // BubbleTextView.applyLabel / the label's two lines (android:maxLines="2"): AppsPanel's CellLabel, the same label as the Apps panel's cell, so a long name
             // never makes the row taller than rowHeight
             // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/BubbleTextView.java#applyLabel).

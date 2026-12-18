@@ -189,6 +189,7 @@ fun HomeScreen(
     val store: SettingsStore = koinInject()
     val state by model.state.collectAsState()
     val dots by model.dots.collectAsState()
+    val dotCounts by model.dotCounts.collectAsState()
     val updates by model.updates.collectAsState()
     val settings by store.settings.collectAsState()
     val context = LocalContext.current
@@ -292,7 +293,7 @@ fun HomeScreen(
     val layout = PanelLayout(left = settings.swipeRight, right = settings.swipeLeft, bottom = settings.swipeUp)
     HomeContent(
         state, settings.themeMode, actions, panelOpacity = settings.panelOpacity, iconShape = settings.iconShape, themedIcons = settings.themedIcons,
-        edgeTabs = settings.edgeTabs, marks = AppMarks(dots, updates), pinned = pinned, layout = layout, homeSignal = homeSignal, homeAnimated = homeAnimated,
+        edgeTabs = settings.edgeTabs, marks = AppMarks(dots, updates, dotCounts), pinned = pinned, layout = layout, homeSignal = homeSignal, homeAnimated = homeAnimated,
         screenOffSignal = screenOffSignal, swipeDown = settings.swipeDown, dateMode = settings.dateMode,
         appsTab = appsTab, onAppsTabShown = onAppsTabShown
     )
@@ -392,7 +393,6 @@ fun HomeContent(
         )
     }
     val sheet = remember { AnchoredDraggableState(if (initial == Panel.BOTTOM && hasBottom) Sheet.OPEN else Sheet.CLOSED) }
-    val seen = remember { mutableSetOf<String>() }
     // Goes up each time the Apps panel must show the work profile's tile (the work apps intent): the panel scrolls to it.
     var workScroll by remember { mutableIntStateOf(0) }
     // The header's measured height in px: the side panels and the Apps panel at the bottom start under it.
@@ -878,7 +878,7 @@ fun HomeContent(
             // draws nothing (alpha 0 from the shade's content alpha) and is hidden from accessibility services.
             if (hasLeft) {
                 SidePanel(
-                    layout.left, Panel.LEFT, state, pinned, panelActions, seen, appsGrid, sideWidth, top, bottom,
+                    layout.left, Panel.LEFT, state, pinned, panelActions, appsGrid, sideWidth, top, bottom,
                     allAppsIconSizePx = allAppsIconSizePx,
                     direction = direction,
                     progress = leftProgress, travelX = { -sideTravel + side.offsetOrZero() },
@@ -890,7 +890,7 @@ fun HomeContent(
             }
             if (hasRight) {
                 SidePanel(
-                    layout.right, Panel.RIGHT, state, pinned, panelActions, seen, appsGrid, sideWidth, top, bottom,
+                    layout.right, Panel.RIGHT, state, pinned, panelActions, appsGrid, sideWidth, top, bottom,
                     allAppsIconSizePx = allAppsIconSizePx,
                     direction = direction,
                     progress = rightProgress, travelX = { sideTravel + side.offsetOrZero() },
@@ -907,7 +907,6 @@ fun HomeContent(
                 PanelKind.RECENTS -> RecentsPanel(
                     state,
                     panelActions,
-                    seen,
                     allAppsIconSizePx,
                     progress = bottomProgress,
                     modifier = Modifier
@@ -920,7 +919,7 @@ fun HomeContent(
                 )
                 // Apps at the bottom is screen wide and as high as the screen under the header, its travel the same.
                 PanelKind.APPS -> AppsPanel(
-                    state, pinned, panelActions, seen, bottomGrid, allAppsIconSizePx,
+                    state, pinned, panelActions, bottomGrid, allAppsIconSizePx,
                     edge = Panel.BOTTOM,
                     progress = bottomProgress,
                     close = remember(sheet, flingVelocity, sheetSuccess) { sheet.closeWithScrollDown(flingVelocity, sheetSuccess) { bottomGridAtTop } },
@@ -982,7 +981,6 @@ private fun BoxScope.SidePanel(
     state: LauncherState,
     pinned: List<PinnedRow>,
     actions: HomeActions,
-    seen: MutableSet<String>,
     grid: LazyGridState,
     width: Dp,
     top: Dp,
@@ -1005,7 +1003,7 @@ private fun BoxScope.SidePanel(
     CompositionLocalProvider(LocalLayoutDirection provides direction) {
     when (kind) {
         PanelKind.APPS -> AppsPanel(
-            state, pinned, actions, seen, grid, allAppsIconSizePx,
+            state, pinned, actions, grid, allAppsIconSizePx,
             edge = edge,
             progress = progress,
             modifier = Modifier
@@ -1020,7 +1018,7 @@ private fun BoxScope.SidePanel(
             workScroll = workScroll
         )
         PanelKind.RECENTS -> RecentsPanel(
-            state, actions, seen, allAppsIconSizePx,
+            state, actions, allAppsIconSizePx,
             progress = progress,
             modifier = Modifier
                 .align(if (left) Alignment.TopStart else Alignment.TopEnd)

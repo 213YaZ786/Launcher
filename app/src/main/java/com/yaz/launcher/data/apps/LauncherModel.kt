@@ -184,6 +184,9 @@ class LauncherModel(
     /** The apps with a notification dot (the listener's set; empty without access). */
     val dots: StateFlow<Set<DotKey>> = NotificationDots.keys
 
+    /** The count of each dot (DotInfo.getNotificationCount), for the description TalkBack reads. */
+    val dotCounts: StateFlow<Map<DotKey, Int>> = NotificationDots.dotCounts
+
     private val _updates = MutableStateFlow<Set<String>>(emptySet())
 
     /** The packages with an update waiting in Store, read when a panel opens. */

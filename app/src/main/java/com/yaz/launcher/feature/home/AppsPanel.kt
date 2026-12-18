@@ -48,7 +48,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -104,9 +103,10 @@ import com.yaz.launcher.ui.component.AutoSizeLineBreakParts
 import com.yaz.launcher.ui.component.ReadableMinSize
 import com.yaz.launcher.ui.component.lineBreakParts
 import com.yaz.launcher.ui.component.navigationBarBottom
-import com.yaz.launcher.ui.component.entrancePop
+import com.yaz.launcher.ui.component.iconClickable
+import com.yaz.launcher.ui.component.rememberIconPress
+import androidx.compose.foundation.lazy.grid.items
 import com.yaz.launcher.ui.component.rememberPillMenu
-import com.yaz.launcher.ui.component.sinkClickable
 import com.yaz.launcher.ui.component.softTopEdge
 import com.yaz.launcher.ui.icon.AppIcons
 import kotlinx.coroutines.Job
@@ -150,7 +150,6 @@ fun AppsPanel(
     state: LauncherState,
     pinned: List<PinnedRow>,
     actions: HomeActions,
-    seen: MutableSet<String>,
     grid: LazyGridState,
     /** The screen's one icon size in px, HomeContent's updateAllAppsIconSize. */
     allAppsIconSizePx: Int,
@@ -271,7 +270,7 @@ fun AppsPanel(
                             else (grid.firstVisibleItemScrollOffset / with(density) { 16.dp.toPx() }).coerceIn(0f, 1f)
                         }
                 ) {
-                    appCells(pinned, state, profiles, currentStates, blocks, columnWidth, iconSize, actions, seen)
+                    appCells(pinned, state, profiles, currentStates, blocks, columnWidth, iconSize, actions)
                 }
             } else {
                 // The block of rows is centred in the pane; the grid is as tall as its rows, so each track is one row high. The panel on the
@@ -287,7 +286,7 @@ fun AppsPanel(
                         reverseLayout = (edge == Panel.LEFT) != (LocalLayoutDirection.current == LayoutDirection.Rtl),
                         modifier = Modifier.fillMaxWidth().height(rowHeight * shownRows)
                     ) {
-                        appCells(pinned, state, profiles, currentStates, blocks, columnWidth, iconSize, actions, seen)
+                        appCells(pinned, state, profiles, currentStates, blocks, columnWidth, iconSize, actions)
                     }
                 }
             }
@@ -328,39 +327,38 @@ private fun LazyGridScope.appCells(
     blocks: List<ProfileBlock<AppEntry>>,
     columnWidth: Dp,
     iconSize: Dp,
-    actions: HomeActions,
-    seen: MutableSet<String>
+    actions: HomeActions
 ) {
-    itemsIndexed(pinned, key = { _, row -> "pin/" + row.pin.packageName + "/" + row.pin.className + "/" + row.pin.userSerial }) { index, row ->
-        PinnedCell(row, iconSize, actions, seen, index, Modifier.width(columnWidth))
+    items(pinned, key = { row -> "pin/" + row.pin.packageName + "/" + row.pin.className + "/" + row.pin.userSerial }) { row ->
+        PinnedCell(row, iconSize, actions, Modifier.width(columnWidth))
     }
-    itemsIndexed(state.apps, key = { _, entry -> entry.listKey() }) { index, entry ->
-        AppCell(entry, iconSize, actions, seen, index, Modifier.width(columnWidth))
+    items(state.apps, key = { entry -> entry.listKey() }) { entry ->
+        AppCell(entry, iconSize, actions, Modifier.width(columnWidth))
     }
     profiles.forEachIndexed { b, profile ->
         items(blocks[b].padding, key = { "pad/" + profile.serial + "/" + it }) {
             Spacer(Modifier.width(columnWidth))
         }
         item(key = "profile/" + profile.serial) {
-            ProfileCell(profile, currentStates[b], iconSize, actions, seen, Modifier.width(columnWidth))
+            ProfileCell(profile, currentStates[b], iconSize, actions, Modifier.width(columnWidth))
         }
         // PrivateProfileManager.updateView: the private space's header holds the settings gear next to the lock (PrivateSpaceSettingsButton).
         if (blocks[b].settings) {
             item(key = "ps-settings/" + profile.serial) {
                 ProfileCell(
-                    profile, currentStates[b], iconSize, actions, seen, Modifier.width(columnWidth).then(animateAlphaOfIcons()),
+                    profile, currentStates[b], iconSize, actions, Modifier.width(columnWidth).then(animateAlphaOfIcons()),
                     beside = AppIcons.Settings, besideLabel = stringResource(R.string.ps_container_settings), onBesideClick = actions.openPrivateSpaceSettings
                 )
             }
         }
-        itemsIndexed(blocks[b].apps, key = { _, entry -> entry.listKey() }) { index, entry ->
-            AppCell(entry, iconSize, actions, seen, index, Modifier.width(columnWidth).then(animateAlphaOfIcons()))
+        items(blocks[b].apps, key = { entry -> entry.listKey() }) { entry ->
+            AppCell(entry, iconSize, actions, Modifier.width(columnWidth).then(animateAlphaOfIcons()))
         }
         // PrivateProfileManager.addPrivateSpaceInstallAppButton: the Install apps button after the private apps.
         if (blocks[b].install) {
             item(key = "ps-install/" + profile.serial) {
                 ProfileCell(
-                    profile, currentStates[b], iconSize, actions, seen, Modifier.width(columnWidth).then(animateAlphaOfIcons()),
+                    profile, currentStates[b], iconSize, actions, Modifier.width(columnWidth).then(animateAlphaOfIcons()),
                     beside = PanelIcons.Add, besideLabel = stringResource(R.string.ps_add_button_label), onBesideClick = { actions.installToPrivateSpace(profile) }
                 )
             }
@@ -380,7 +378,6 @@ private fun ProfileCell(
     currentState: Int,
     iconSize: Dp,
     actions: HomeActions,
-    seen: MutableSet<String>,
     modifier: Modifier = Modifier,
     // The cells beside the private space's tile (the settings gear, the Install apps button) are drawn the same way: their own glyph, label and tap.
     beside: ImageVector? = null,
@@ -420,19 +417,22 @@ private fun ProfileCell(
     // https://github.com/LineageOS/android_frameworks_libs_systemui/blob/lineage-22.2/iconloaderlib/src/com/android/launcher3/icons/mono/ThemedIconDrawable.kt).
     val ground = if (style.themed) MaterialTheme.colorScheme.primaryContainer else null
     val glyphTint = if (style.themed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
-    Box(modifier.entrancePop(seen, (if (beside != null) "ps/" + besideLabel + "/" else "profile/") + profile.serial, 0)) {
+    val press = rememberIconPress()
+    Box(modifier) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
+                // No click label (BubbleTextView sets none): the action the tap does is the tile's description.
+                .semantics { contentDescription = action }
                 // While in STATE_TRANSITION a tap does nothing.
-                .sinkClickable(action, onClick = {
+                .iconClickable(press, onClick = {
                     if (beside != null) onBesideClick()
                     else if (currentState != UserProfileManager.STATE_TRANSITION) actions.setQuiet(profile, !profile.quiet)
                 })
                 .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
         ) {
-            Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(iconSize).then(press.icon), contentAlignment = Alignment.Center) {
                 if (ground != null) {
                     Box(Modifier.size(iconSize).background(ground, shape))
                 } else {
@@ -483,12 +483,15 @@ internal fun <T> profileBlocks(
 // as the apps' cells; the pinned activity is sdex/ActivityManager's
 // https://github.com/sdex/ActivityManager/blob/main/app/src/main/java/com/sdex/activityrunner/shortcut/ShortcutManager.kt).
 @Composable
-private fun PinnedCell(row: PinnedRow, iconSize: Dp, actions: HomeActions, seen: MutableSet<String>, index: Int, modifier: Modifier = Modifier) {
+private fun PinnedCell(row: PinnedRow, iconSize: Dp, actions: HomeActions, modifier: Modifier = Modifier) {
     val menu = rememberPillMenu()
     CloseOnHome(menu)
     val launchSource = rememberLaunchSource()
     val remove = stringResource(R.string.menu_remove_shortcut)
-    Box(modifier.entrancePop(seen, "pin/" + row.app.listKey() + row.pin.className, index).then(menu.tracker)) {
+    val press = rememberIconPress()
+    // LauncherAccessibilityDelegate.getSupportedActions: the cell's custom actions (point 32).
+    val supportedActions = getSupportedActions(row.app, row.app, actions) { menu.open() }
+    Box(modifier.then(menu.tracker)) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -496,10 +499,11 @@ private fun PinnedCell(row: PinnedRow, iconSize: Dp, actions: HomeActions, seen:
                 .then(launchSource.cell)
                 // The long click's label for TalkBack: the menu's one action (BubbleTextView.java#L535-L545, as the app cells).
                 .semantics { onLongClick(label = remove, action = null) }
-                .sinkClickable(row.pin.label, onLongClick = menu::open, onClick = { actions.launchPinned(row.pin, launchSource.getActivityLaunchOptions()) })
+                .then(supportedActions)
+                .iconClickable(press, onLongClick = menu::open, onClick = { actions.launchPinned(row.pin, launchSource.getActivityLaunchOptions()) })
                 .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
         ) {
-            AppIcon(row.app, iconSize, launchSource.iconBounds.then(menu.iconBounds))
+            AppIcon(row.app, iconSize, launchSource.iconBounds.then(menu.iconBounds).then(press.icon), forceHideDot = menu.shown && !menu.leaving)
             CellLabel(row.pin.label)
         }
         PillMenu(menu, listOf(PillItem(AppIcons.Close, remove, PillMotion.DROP, danger = true) { actions.unpin(row.pin) }), placement = PillPlacement.BESIDE)
@@ -657,7 +661,7 @@ private fun Density.didOverflow(measurer: TextMeasurer, style: TextStyle, constr
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AppCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, seen: MutableSet<String>, index: Int, modifier: Modifier = Modifier) {
+private fun AppCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, modifier: Modifier = Modifier) {
     val menu = rememberPillMenu()
     CloseOnHome(menu)
     val launchSource = rememberLaunchSource()
@@ -689,40 +693,46 @@ private fun AppCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, seen: M
         PillItem(PanelIcons.VisibilityOff, hide, PillMotion.WIGGLE) { actions.hide(entry) },
         if (buttonType == AppActions.UNINSTALL) PillItem(AppIcons.Delete, uninstall, PillMotion.DROP, danger = true) { actions.uninstall(entry) } else null
     )
-    Box(modifier.entrancePop(seen, entry.listKey(), index).then(menu.tracker)) {
+    val press = rememberIconPress()
+    // PopupContainerWithArrow.populateAndShowRows
+    // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Trebuchet/lineage-22.2/src/com/android/launcher3/popup/PopupContainerWithArrow.java#populateAndShowRows):
+    // showForIcon counts the deep shortcuts and builds the system shortcuts first, then populateAndShowRows adds every row
+    // before show(), so the block never grows once open. Here the shortcuts (PopupPopulator's query, sorted and cut by
+    // sortAndFilterShortcuts inside it; a refusal or another home app gives none) and Uninstall's button type are asked
+    // together off the main thread, then the menu opens with all its rows. The press gave its haptic already
+    // (View.performLongClick's, before showForIcon): the menu opens without a second one.
+    val showForIcon = {
+        populating?.cancel()
+        populating = scope.launch {
+            val deepShortcuts = async { actions.shortcuts(entry) }
+            val systemShortcuts = async { actions.getButtonType(entry) }
+            shortcuts = deepShortcuts.await()
+            buttonType = systemShortcuts.await()
+            menu.open(haptic = false)
+        }
+        Unit
+    }
+    // LauncherAccessibilityDelegate.getSupportedActions: Shortcut Menu and Uninstall as TalkBack's custom actions (point 32).
+    val supportedActions = getSupportedActions(entry, entry, actions, showForIcon)
+    Box(modifier.then(menu.tracker)) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(launchSource.cell)
                 // BubbleTextView.onInitializeAccessibilityNodeInfo adds the action's label for TalkBack; the long click opens the shortcut menu
-                // (R.string.action_deep_shortcut). The action itself is sinkClickable's: a label alone merges with it.
+                // (R.string.action_deep_shortcut). BubbleTextView sets no click label: the tap says the description alone.
                 // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/BubbleTextView.java#L535-L545)
                 .semantics { contentDescription = description; onLongClick(label = deepShortcut, action = null) }
-                .sinkClickable(
-                    label = description,
-                    onLongClick = {
-                        // PopupContainerWithArrow.populateAndShowRows
-                        // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Trebuchet/lineage-22.2/src/com/android/launcher3/popup/PopupContainerWithArrow.java#populateAndShowRows):
-                        // showForIcon counts the deep shortcuts and builds the system shortcuts first, then populateAndShowRows adds every row
-                        // before show(), so the block never grows once open. Here the shortcuts (PopupPopulator's query, sorted and cut by
-                        // sortAndFilterShortcuts inside it; a refusal or another home app gives none) and Uninstall's button type are asked
-                        // together off the main thread, then the menu opens with all its rows. The press gave its haptic already
-                        // (View.performLongClick's, before showForIcon): the menu opens without a second one.
-                        populating?.cancel()
-                        populating = scope.launch {
-                            val deepShortcuts = async { actions.shortcuts(entry) }
-                            val systemShortcuts = async { actions.getButtonType(entry) }
-                            shortcuts = deepShortcuts.await()
-                            buttonType = systemShortcuts.await()
-                            menu.open(haptic = false)
-                        }
-                    },
+                .then(supportedActions)
+                .iconClickable(
+                    press,
+                    onLongClick = showForIcon,
                     onClick = { actions.launchFrom(entry, launchSource.getActivityLaunchOptions()) }
                 )
                 .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
         ) {
-            AppIcon(entry, iconSize, launchSource.iconBounds.then(menu.iconBounds))
+            AppIcon(entry, iconSize, launchSource.iconBounds.then(menu.iconBounds).then(press.icon), forceHideDot = menu.shown && !menu.leaving)
             CellLabel(entry.label)
         }
         // A home screen's menu: beside the icon, which stays (Trebuchet's PopupContainerWithArrow).

@@ -22,7 +22,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.hasParent
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.IntSize
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -85,7 +85,8 @@ class IconSizeTest {
         }
         compose.waitForIdle()
         val cell = SemanticsMatcher("an app's cell") { it.config.getOrNull(SemanticsActions.OnLongClick)?.label in cellMenus }
-        return compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Shape) and hasParent(cell), useUnmergedTree = true)
+        // The icon's own node (the press's layer, IconPress.icon) sits between the cell and the pane: any ancestor, not the parent alone.
+        return compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Shape) and hasAnyAncestor(cell), useUnmergedTree = true)
             .fetchSemanticsNodes()
             .filter { inOpenPanel(it) }
             .map { it.size }

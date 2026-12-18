@@ -7,6 +7,12 @@ package com.yaz.launcher.feature.home
 import android.content.pm.ShortcutInfo
 import android.graphics.Rect
 import android.view.View
+import android.view.accessibility.AccessibilityManager
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -69,7 +75,7 @@ val LocalIconStyle = compositionLocalOf { IconStyle() }
  * Over the pane, [LocalAppMarks] adds the notification dot (top end) and the mark of an update waiting in Store (top start), see AppMarks.kt.
  */
 @Composable
-fun AppIcon(entry: AppEntry, size: Dp, modifier: Modifier = Modifier) {
+fun AppIcon(entry: AppEntry, size: Dp, modifier: Modifier = Modifier, forceHideDot: Boolean = false) {
     val style = LocalIconStyle.current
     val shape = style.shape.toComposeShape()
     val colors = MaterialTheme.colorScheme
@@ -106,9 +112,10 @@ fun AppIcon(entry: AppEntry, size: Dp, modifier: Modifier = Modifier) {
         if (marks.update(entry)) UpdateMark(shape, size)
         // BubbleTextView.applyDotState / animateDotScale (AppMarks.kt): the dot grows in or out; it stays composed while its scale is above 0.
         val isDotted = marks.dot(entry)
-        val mDotParams = applyDotState(isDotted)
+        val mDotParams = applyDotState(isDotted, forceHideDot)
         val dotShown by remember { derivedStateOf { mDotParams.value > 0f } }
-        if (isDotted || dotShown) NotificationDot(shape, size, dotScale = { mDotParams.value })
+        // setForceHideDot(true) while the app's menu is open: nothing drawn, in the frame it opens.
+        if (isDotted || dotShown) NotificationDot(shape, size, dotScale = { if (forceHideDot) 0f else mDotParams.value })
     }
 }
 
@@ -154,8 +161,63 @@ private val DisabledColorFilter: ColorFilter = getDisabledColorFilter(1f)
  * The text drawn stays the plain label.
  */
 @Composable
-internal fun AppEntry.applyContentDescription(): String =
-    if (isDisabled()) stringResource(R.string.disabled_app_label, contentDescription) else contentDescription
+internal fun AppEntry.applyContentDescription(): String {
+    if (isDisabled()) return stringResource(R.string.disabled_app_label, contentDescription)
+    // BubbleTextView.applyDotState (lineage-23.0): `else if (hasDot()) setContentDescription(getAppLabelPluralString(contentDescription, count))`.
+    val count = LocalAppMarks.current.getDotInfoForItem(this)
+    return if (count != null) getAppLabelPluralString(contentDescription, count) else contentDescription
+}
+
+/**
+ * SecondaryDropTarget.supportsAccessibilityDrop: `getButtonType(info, view) != INVALID`, here [HomeActions.getButtonType] (SecondaryDropTarget.getButtonType,
+ * the check of the menu's Uninstall row), asked off the main thread and only while an accessibility service is on (the answer is a binder call per cell).
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/SecondaryDropTarget.java#supportsAccessibilityDrop)
+ */
+@Composable
+internal fun supportsAccessibilityDrop(info: AppEntry, actions: HomeActions): Boolean {
+    val view = LocalContext.current.getSystemService(AccessibilityManager::class.java)
+    var buttonType by remember(info) { mutableIntStateOf(AppActions.INVALID) }
+    LaunchedEffect(info, view) {
+        if (view?.isEnabled == true) buttonType = actions.getButtonType(info)
+    }
+    return buttonType != AppActions.INVALID
+}
+
+// LauncherAccessibilityDelegate.LauncherAction: an action's id and label, here a CustomAccessibilityAction (its label and what it runs).
+internal typealias LauncherAction = CustomAccessibilityAction
+
+// LauncherAccessibilityDelegate's DEEP_SHORTCUTS and UNINSTALL (R.id.action_deep_shortcuts, R.id.action_uninstall).
+private const val DEEP_SHORTCUTS = 1
+private const val UNINSTALL = 2
+
+/**
+ * LauncherAccessibilityDelegate.getSupportedActions on an app cell: the custom actions TalkBack lists for [item], the cell being its own host.
+ * DEEP_SHORTCUTS ("Shortcut Menu", R.string.action_deep_shortcut) when [supportsShortcuts]; UNINSTALL (the drop target's accessibility action,
+ * R.string.uninstall_drop_target_label) where [supportsAccessibilityDrop]. [showForIcon] opens the app's menu (performAction's DEEP_SHORTCUTS:
+ * PopupContainerWithArrow.showForIcon); Uninstall runs [HomeActions.uninstall] as the menu's row does.
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/accessibility/LauncherAccessibilityDelegate.java#getSupportedActions)
+ * not ported: the static getSupportedActions(launcher, host) (the tag and the open popup's delegate: the cell is its own host), isNotInShortcutMenu
+ * (no cell is inside the menu here), MOVE, MOVE_TO_WORKSPACE, RESIZE, CLOSE, ADD_TO_WORKSPACE and supportAddToWorkSpace, itemSupportsAccessibleDrag
+ * (no workspace to drag to), the other drop targets (Remove: no workspace item), performAction's other branches
+ */
+@Composable
+internal fun getSupportedActions(host: AppEntry, item: AppEntry, actions: HomeActions, showForIcon: () -> Unit): Modifier {
+    val supportsDrop = supportsAccessibilityDrop(item, actions)
+    val deepShortcut = stringResource(R.string.action_deep_shortcut)
+    val uninstallLabel = stringResource(R.string.menu_uninstall)
+    val mActions = mapOf(
+        DEEP_SHORTCUTS to LauncherAction(deepShortcut) { showForIcon(); true },
+        UNINSTALL to LauncherAction(uninstallLabel) { actions.uninstall(host); true }
+    )
+    val out = mutableListOf<LauncherAction>()
+    if (supportsShortcuts(item)) {
+        out.add(mActions.getValue(DEEP_SHORTCUTS))
+    }
+    if (supportsDrop) {
+        out.add(mActions.getValue(UNINSTALL))
+    }
+    return Modifier.semantics { customActions = out }
+}
 
 /**
  * The count of Home presses (MainActivity.homeSignal), carried down to the cells. Launcher.onNewIntent calls AbstractFloatingView.closeAllOpenViewsExcept;

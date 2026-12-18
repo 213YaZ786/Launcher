@@ -6,7 +6,7 @@ package com.yaz.launcher.feature.home
 //   (BubbleTextView.applyDotState), not with the icon's colour: here the theme's primary.
 // - The update mark: Material 3's Badge without content (BadgeDefaults.containerColor, the scheme's error, as Store marks its updates) on
 //   DotRenderer's left dot, at the top start of the icon.
-// Difference: a thin ring of the surface colour instead of DotRenderer's soft shadow, so either mark reads on any icon, a red one too. No count.
+// Difference: a thin ring of the surface colour instead of DotRenderer's soft shadow, so either mark reads on any icon, a red one too. No count drawn: the cell's description says it.
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Easing
@@ -21,6 +21,9 @@ import androidx.compose.material3.BadgeDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.Modifier
@@ -35,7 +38,9 @@ import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
@@ -48,14 +53,60 @@ import com.yaz.launcher.data.apps.ProfileKind
 import com.yaz.launcher.data.notify.DotKey
 
 /** What the icons carry: the apps with a notification dot, and the packages with an update waiting in Store. */
-data class AppMarks(val dots: Set<DotKey> = emptySet(), val updates: Set<String> = emptySet()) {
-    fun dot(entry: AppEntry): Boolean = DotKey(entry.packageName, entry.user) in dots
+data class AppMarks(val dots: Set<DotKey> = emptySet(), val updates: Set<String> = emptySet(), val counts: Map<DotKey, Int> = emptyMap()) {
+    /**
+     * PopupDataProvider.getDotInfoForItem: no dot unless [supportsShortcuts]; else the dotInfo of the app in its profile
+     * (mPackageUserToDotInfos.get(PackageUserKey.fromItemInfo(info))), here its notification count (DotInfo.getNotificationCount), null without one.
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/popup/PopupDataProvider.java#getDotInfoForItem)
+     * not ported: the pinned shortcut branch (getShortcutIdIfPinnedShortcut, getPersonKeysIfPinnedShortcut: no pinned shortcut item here, a pinned
+     * activity is an app's cell).
+     */
+    fun getDotInfoForItem(info: AppEntry): Int? {
+        if (!supportsShortcuts(info)) {
+            return null
+        }
+        val mPackageUserToDotInfos = counts
+        val packageUserKey = DotKey(info.packageName, info.user)
+        if (packageUserKey !in dots) {
+            return null
+        }
+        val dotInfo = mPackageUserToDotInfos[packageUserKey]
+        return dotInfo ?: 1
+    }
+
+    fun dot(entry: AppEntry): Boolean = getDotInfoForItem(entry) != null
 
     /** Store updates the owner's apps only. */
     fun update(entry: AppEntry): Boolean = entry.profile == ProfileKind.MAIN && entry.packageName in updates
 }
 
 val LocalAppMarks = compositionLocalOf { AppMarks() }
+
+/** The scale a mark is drawn at (mDotParams.scale), read by the tests. */
+internal val DOT_SCALE_KEY = SemanticsPropertyKey<() -> Float>("DotScale")
+
+/**
+ * ShortcutUtil.supportsShortcuts: "true when we should show shortcut menu for the item", an active app (isActive && isApp). An AppEntry is always
+ * an app; it is active when it is not disabled (a suspended package, a paused or locked profile): the model's isLoading (a promise icon) has no
+ * counterpart here.
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/ShortcutUtil.java#supportsShortcuts)
+ * not ported: supportsDeepShortcuts (WIDGETS_ENABLED; the menu's shortcuts are point 29's), getShortcutIdIfPinnedShortcut,
+ * getPersonKeysIfPinnedShortcut, isPinnedShortcut (no pinned shortcut item here)
+ */
+fun supportsShortcuts(info: AppEntry): Boolean = isActive(info) && isApp(info)
+
+private fun isActive(info: AppEntry): Boolean = !info.isDisabled()
+
+private fun isApp(@Suppress("UNUSED_PARAMETER") info: AppEntry): Boolean = true
+
+/**
+ * BubbleTextView.getAppLabelPluralString: the description of a dotted app, its [appName] and the [notificationCount] through the plurals of
+ * dotted_app_label (the model's MessageFormat of "{app_name} has # notification(s)"; here Android's plurals, "%1$s has %2$d notification").
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/BubbleTextView.java#getAppLabelPluralString)
+ */
+@Composable
+internal fun getAppLabelPluralString(appName: String, notificationCount: Int): String =
+    pluralStringResource(R.plurals.dotted_app_label, notificationCount, appName, notificationCount)
 
 
 /**
@@ -68,15 +119,25 @@ val LocalAppMarks = compositionLocalOf { AppMarks() }
  * https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/BubbleTextView.java#animateDotScale)
  */
 @Composable
-fun applyDotState(isDotted: Boolean): Animatable<Float, AnimationVector1D> {
+fun applyDotState(isDotted: Boolean, forceHideDot: Boolean = false): Animatable<Float, AnimationVector1D> {
     val newDotScale = if (isDotted) 1f else 0f
     val mDotParams = remember { Animatable(newDotScale) }
     // A scale is spatial motion: the theme's fast spatial spring (Material 3 Expressive's motion scheme) in place of ObjectAnimator's 300 ms
     // AccelerateDecelerate curve, so the dot moves as every other piece of the app.
     val dotScaleSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    // BubbleTextView.setForceHideDot (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/BubbleTextView.java#setForceHideDot),
+    // called with true by PopupContainerWithArrow.loadAppShortcuts and with false when the menu closes: `if (mForceHideDot == forceHideDot) return;
+    // mForceHideDot = forceHideDot; if (forceHideDot) invalidate(); else if (hasDot()) animateDotScale(0, 1);`. Nothing is drawn while hidden
+    // (the caller draws 0 at once, the menu recording the cell in the frame it opens); the scale is brought to 0 so that the release grows the dot from 0.
+    var mForceHideDot by remember { mutableStateOf(false) }
+    LaunchedEffect(forceHideDot) {
+        if (mForceHideDot == forceHideDot) return@LaunchedEffect
+        mForceHideDot = forceHideDot
+        if (forceHideDot) mDotParams.snapTo(0f) else if (isDotted) mDotParams.animateTo(1f, dotScaleSpec)
+    }
     LaunchedEffect(isDotted) {
         // wasDotted ^ isDotted: the scale is not yet where the dot now puts it (a run cut short by the effect's restart counts as well).
-        if (mDotParams.value != newDotScale) mDotParams.animateTo(newDotScale, dotScaleSpec)
+        if (!mForceHideDot && mDotParams.value != newDotScale) mDotParams.animateTo(newDotScale, dotScaleSpec)
     }
     return mDotParams
 }
@@ -87,12 +148,13 @@ private const val DOT_SIZE = 0.228f
 
 /**
  * The notification dot: DotRenderer's right dot (mRightDotPosition, params.leftAlign false), at the top end of the icon, mirrored to the top left
- * in a right to left layout, in the theme's primary. [dotScale] is BubbleTextView's mDotParams.scale ([applyDotState]).
+ * in a right to left layout, in the theme's primary. [dotScale] is BubbleTextView's mDotParams.scale ([applyDotState]). The dot says nothing of
+ * its own: the cell's description carries it with its count (BubbleTextView.applyDotState, [getAppLabelPluralString]).
  */
 @Composable
 fun NotificationDot(shape: Shape, size: Dp, modifier: Modifier = Modifier, dotScale: () -> Float = { 1f }) {
     val leftAlign = LocalLayoutDirection.current == LayoutDirection.Rtl
-    DotMark(shape, size, leftAlign, MaterialTheme.colorScheme.primary, stringResource(R.string.notification_dot), modifier, dotScale)
+    DotMark(shape, size, leftAlign, MaterialTheme.colorScheme.primary, null, modifier, dotScale)
 }
 
 /**
@@ -127,7 +189,7 @@ private fun DotMark(
     size: Dp,
     leftAlign: Boolean,
     dotColor: Color,
-    description: String,
+    description: String?,
     modifier: Modifier,
     dotScale: () -> Float = { 1f }
 ) {
@@ -140,7 +202,12 @@ private fun DotMark(
         if (leftAlign) leftDotPosition(iconShapePath, pathSize) else rightDotPosition(iconShapePath, pathSize)
     }
     val ringColor = MaterialTheme.colorScheme.surface
-    Canvas(modifier.size(size).semantics { contentDescription = description }) {
+    Canvas(
+        modifier.size(size).semantics {
+            if (description != null) contentDescription = description
+            this[DOT_SCALE_KEY] = dotScale
+        }
+    ) {
         // mCircleRadius: SIZE_PERCENTAGE of the icon, one pixel at least (MIN_DOT_SIZE).
         val circleRadius = (DOT_SIZE * this.size.width / 2f).coerceAtLeast(1f)
         // mBitmapOffset: minus half of what is drawn under the dot, the ring here.
