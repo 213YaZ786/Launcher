@@ -1,0 +1,8 @@
+Works as LineageOS's launcher:
+A swipe down pulls Android's notifications and never opens a panel.
+Panel text is readable over every wallpaper and phone theme.
+Hidden and protected apps sit behind the lock screen.
+Archived apps, a paused work profile and every app hidden are shown with a way out.
+New settings: notification dots, app names and left-handed.
+Lists fade where they go on, and the icon turns in the middle while a view loads.
+Apps always keeps a gesture.
