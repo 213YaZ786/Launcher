@@ -367,6 +367,12 @@ fun HomeScreen(
                 args.putString(Routes.PACKAGE, entry.packageName)
                 SettingsActivity.startPreference(context, args)
             },
+            // The same startPreference for the Hidden apps page, the root a page of Settings may name (ROOTS), from the Apps panel's empty view.
+            openHidden = {
+                val args = Bundle()
+                args.putString(SettingsActivity.EXTRA_FRAGMENT_ROOT_KEY, Routes.HIDDEN)
+                SettingsActivity.startPreference(context, args)
+            },
             // A pinned activity that cannot start says so as startActivitySafely does ("Toast.makeText(context, R.string.activity_not_found, ...)",
             // https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/views/ActivityContext.java#L456-L461).
             // An activity of a protected app asks the lock screen first, as the app's own start does (startActivitySafelyAuth).

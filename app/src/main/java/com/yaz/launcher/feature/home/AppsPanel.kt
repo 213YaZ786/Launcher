@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.platform.LocalContext
 import com.yaz.launcher.ui.component.BoldButton
+import com.yaz.launcher.ui.component.EmptyZone
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -283,7 +284,22 @@ fun AppsPanel(
             }
             // Before the model's first load the mark stands in the middle of the panel (Dialer's RecentsScreen), over the empty grid.
             if (!state.loaded) Box(Modifier.fillMaxSize().testTag("loading"), contentAlignment = Alignment.Center) { LoadingMark(size = 72.dp) }
-            CompositionLocalProvider(LocalListedKeys provides listed) {
+            // Nothing to list once loaded (every app hidden, no pinned activity, no profile): the empty view says why and gives its way out, as
+            // WorkPausedCard's empty profile says why and gives its button (title, body, one click that undoes the reason); here the click opens the
+            // Hidden apps page, where an app is shown again. With no app hidden either, the phone has none to list: the title alone.
+            // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/allapps/WorkPausedCard.java#onClick
+            val nothingToShow = state.loaded && pinned.isEmpty() && state.apps.isEmpty() && profiles.isEmpty()
+            if (nothingToShow) {
+                val someHidden = state.hidden.isNotEmpty()
+                EmptyZone(
+                    title = stringResource(R.string.apps_empty_title),
+                    message = if (someHidden) stringResource(R.string.apps_empty_text) else "",
+                    modifier = Modifier.fillMaxSize(),
+                    iconShape = null,
+                    actionLabel = if (someHidden) stringResource(R.string.settings_hidden) else null,
+                    onAction = if (someHidden) actions.openHidden else null
+                )
+            } else CompositionLocalProvider(LocalListedKeys provides listed) {
             if (edge == Panel.BOTTOM) {
                 // From the bottom the list goes up and down, as the Pixel Launcher's and Trebuchet's drawer: Compose's LazyVerticalGrid
                 // (https://developer.android.com/develop/ui/compose/lists, "Lazy grids"), a profile starting a new row (the rest of the

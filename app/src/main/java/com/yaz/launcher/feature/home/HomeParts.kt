@@ -440,6 +440,11 @@ data class HomeActions(
     val hide: (AppEntry) -> Unit = {},
     /** Opens the Activities screen of an app of the main profile (the panel closes). */
     val openActivities: (AppEntry) -> Unit = {},
+    /**
+     * Opens the Hidden apps page (the Apps panel's empty view when every app is hidden): the page as the args' root, as openActivities does
+     * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Trebuchet/lineage-22.2/src/com/android/launcher3/settings/SettingsActivity.java#startPreference
+     */
+    val openHidden: () -> Unit = {},
     /** Starts a pinned activity of the Apps panel's head. */
     val launchPinned: (PinnedActivity, LaunchSource?) -> Unit = { _, _ -> },
     /** Takes a pinned activity out of the Apps panel. */
