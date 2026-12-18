@@ -12,6 +12,14 @@
         <item name="android:windowLightStatusBar">false</item>
     </style>
 
+    <!-- The edge tabs' windows appear and leave as the platform's fade_in and fade_out
+         (https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/res/res/anim/fade_in.xml,
+         https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/res/res/anim/fade_out.xml), set by Window.setWindowAnimations. -->
+    <style name="EdgeTabWindowAnimation">
+        <item name="android:windowEnterAnimation">@android:anim/fade_in</item>
+        <item name="android:windowExitAnimation">@android:anim/fade_out</item>
+    </style>
+
     <!-- SettingsActivity's window, opaque: Trebuchet's HomeSettings.Theme
          (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/res/values/styles.xml), the system's Settings theme, day
          and night, no action bar, no title. Neither translucent nor over the wallpaper: nothing of the home shows behind its pages.

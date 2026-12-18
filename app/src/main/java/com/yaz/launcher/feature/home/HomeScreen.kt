@@ -28,11 +28,6 @@ import android.provider.Settings
 import android.view.View
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.DraggableAnchors
@@ -78,6 +73,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
+import com.yaz.launcher.LocalWallpaperColorHints
+import com.yaz.launcher.supportsDarkText
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import com.yaz.launcher.HomeKeyTarget
@@ -517,7 +519,9 @@ fun HomeContent(
     /** The stretch of the Apps panel pulled past its open end (a test reads them). */
     pulls: AllAppsPulls = remember { AllAppsPulls() },
     /** Where the wallpaper's tap goes in place of WallpaperManager.sendWallpaperCommand (a test reads it): the command and the screen place. */
-    sendWallpaperCommand: ((command: String, x: Int, y: Int) -> Unit)? = null
+    sendWallpaperCommand: ((command: String, x: Int, y: Int) -> Unit)? = null,
+    /** The bars the window has (a test gives its own): where the scrims under the status and navigation bars are drawn. */
+    insets: Insets? = null
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -611,8 +615,6 @@ fun HomeContent(
         }
     }
     val anyOpen = side.targetValue != Side.CLOSED || sheet.targetValue != Sheet.CLOSED
-    // The bars' icons follow the wallpaper, and the panel's theme while a panel is out.
-    HomeSystemBars(hasScrim = anyOpen, isMainColorDark = MaterialTheme.colorScheme.background.luminance() < 0.5f)
     // Back on the home screen does nothing: Trebuchet's Launcher.onBackPressed hands Back to its callbacks, ends in the state handler and
     // never calls finish() (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/Launcher.java).
     // Handlers declared later win, so this one, always on, is declared first and the panel's below takes Back while a panel is open.
@@ -683,6 +685,22 @@ fun HomeContent(
     }
     val bottomProgress: () -> Float = { fractionOf(sheet.offsetOrZero(), sheet.anchors.positionOf(Sheet.OPEN)) }
     val progress: () -> Float = { maxOf(leftProgress(), rightProgress(), bottomProgress()) }
+    // The bars' icons follow the wallpaper, and flip to the panel's theme as the panel nears its open end (ScrimView.updateSysUiColors,
+    // AllAppsTransitionController.setProgress), not as it starts to open.
+    HomeSystemBars(allAppsProgress = progress, navBarScrimHeight = insets?.bottom ?: WindowInsets.navigationBars.getBottom(density), isMainColorDark = MaterialTheme.colorScheme.background.luminance() < 0.5f)
+    // SysUiScrim.onInsetsChanged, and the hide of its constructor: the wallpaper's dark text. The window's insets as the device has them: a phone
+    // on its side has the vertical bar layout, a tablet (smallest width 600 dp) its taskbar.
+    val mHideSysUiScrim = supportsDarkText(LocalWallpaperColorHints.current)
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val windowInsets = insets ?: Insets(
+        top = WindowInsets.statusBars.getTop(density),
+        bottom = WindowInsets.navigationBars.getBottom(density),
+        isGestureMode = isGestureNav(context),
+        isVerticalBarLayout = configuration.screenWidthDp > configuration.screenHeightDp && !tablet,
+        isTaskbarPresent = tablet
+    )
+    val sysUiScrim = onInsetsChanged(windowInsets)
     val blurOn = rememberWindowBlur(progress)
     val chosen = panelOpacity.coerceIn(0, 100) / 100f
     val dim = if (blurOn) chosen else maxOf(chosen, MIN_SCRIM_STRENGTH)
@@ -965,6 +983,8 @@ fun HomeContent(
                 .anchoredDraggable(side, Orientation.Horizontal, enabled = sheet.targetValue == Sheet.CLOSED && sideDrag, flingBehavior = sideFling)
                 .anchoredDraggable(sheet, Orientation.Vertical, enabled = side.targetValue == Side.CLOSED && sheetDrag, flingBehavior = sheetFling)
         ) {
+            // The system bars' scrims, over the wallpaper and under everything else (the workspace's own layer in the model); gone as a panel opens.
+            Box(Modifier.fillMaxSize().draw(mHideSysUiScrim, sysUiScrim) { 1f - progress() })
             // The scrim, over the wallpaper and under the panels, drawn with the progress read in the draw phase; a tap on it closes the open panel.
             // With no panel open it is the wallpaper itself: a long press opens the Wallpaper and Settings menu (Compose's detectTapGestures,
             // https://developer.android.com/develop/ui/compose/touch-input/pointer-input/tap-and-press, which leaves a drag to the panels'
@@ -1106,27 +1126,17 @@ fun HomeContent(
             }
 
             // The tabs on the side edges that have a panel, hidden while a panel is open; the tab opens its panel. The bottom has none: the swipe up.
-            // Their pop in and out on the theme's motion scheme (Material 3 Expressive): the scale on its spatial springs, the fade on its effects ones.
-            val tabMotion = MaterialTheme.motionScheme
-            if (hasLeft) {
-                AnimatedVisibility(
-                    visible = !anyOpen,
-                    enter = fadeIn(tabMotion.defaultEffectsSpec()) + scaleIn(tabMotion.defaultSpatialSpec(), initialScale = 0.6f),
-                    exit = fadeOut(tabMotion.fastEffectsSpec()) + scaleOut(tabMotion.fastSpatialSpec(), targetScale = 0.8f),
-                    modifier = Modifier.align(Alignment.CenterStart)
-                ) {
+            // They fade in and out with their window (EdgeTabWindowAnimation: the platform's fade_in and fade_out, EdgeTabWindow.kt); the 48 dp
+            // target around the tab animates nothing (requests.md point 49).
+            if (hasLeft && !anyOpen) {
+                Box(Modifier.align(Alignment.CenterStart)) {
                     EdgeEntry(panelName(layout.left), left = true, direction = direction, visibility = edgeTabs, windowShown = !anyOpen, onSwipeDown = shadeSwipe) {
                         scope.launch { side.animateTo(Side.LEFT, spring) }
                     }
                 }
             }
-            if (hasRight) {
-                AnimatedVisibility(
-                    visible = !anyOpen,
-                    enter = fadeIn(tabMotion.defaultEffectsSpec()) + scaleIn(tabMotion.defaultSpatialSpec(), initialScale = 0.6f),
-                    exit = fadeOut(tabMotion.fastEffectsSpec()) + scaleOut(tabMotion.fastSpatialSpec(), targetScale = 0.8f),
-                    modifier = Modifier.align(Alignment.CenterEnd)
-                ) {
+            if (hasRight && !anyOpen) {
+                Box(Modifier.align(Alignment.CenterEnd)) {
                     EdgeEntry(panelName(layout.right), left = false, direction = direction, visibility = edgeTabs, windowShown = !anyOpen, onSwipeDown = shadeSwipe) {
                         scope.launch { side.animateTo(Side.RIGHT, spring) }
                     }
@@ -1507,6 +1517,81 @@ private fun EdgeEntry(label: String, left: Boolean, direction: LayoutDirection, 
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides direction) {
             EdgeTab(left == (direction == LayoutDirection.Ltr), visibility, label, windowShown, onClick, onSwipeDown)
+        }
+    }
+}
+
+private const val MAX_SYSUI_SCRIM_ALPHA = 255
+private const val BOTTOM_MASK_HEIGHT_DP = 200
+private const val TOP_MASK_HEIGHT_DP = 70
+
+/**
+ * What SysUiScrim reads of its container's insets: [top] the status bar's height in px, [bottom] the navigation bar's, [isGestureMode],
+ * [isVerticalBarLayout] (a phone on its side) and [isTaskbarPresent] (a tablet). A test gives them its own.
+ */
+class Insets(
+    val top: Int = 0,
+    val bottom: Int = 0,
+    val isGestureMode: Boolean = false,
+    val isVerticalBarLayout: Boolean = false,
+    val isTaskbarPresent: Boolean = false
+)
+
+private const val INVALID_RESOURCE_HANDLE = -1
+
+/**
+ * WindowManagerProxy.isGestureNav: the system's integer config_navBarInteractionMode is 2 (ResourceUtils.getIntegerByName reads the integer
+ * of the "android" package by its name, [INVALID_RESOURCE_HANDLE] when it has none).
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/window/WindowManagerProxy.java#L400-L403
+ */
+internal fun isGestureNav(context: Context): Boolean {
+    val resources = context.resources
+    val id = resources.getIdentifier("config_navBarInteractionMode", "integer", "android")
+    return (if (id != 0) resources.getInteger(id) else INVALID_RESOURCE_HANDLE) == 2
+}
+
+/** Which of the two scrims SysUiScrim draws: mDrawTopScrim and mDrawBottomScrim. */
+class SysUiScrim(val mDrawTopScrim: Boolean, val mDrawBottomScrim: Boolean)
+
+/**
+ * SysUiScrim.onInsetsChanged: the top scrim when the status bar has a height (insets.top > 0); the bottom one when the device is in 3 button
+ * navigation, the taskbar is not present and the hotseat is horizontal (not a vertical bar layout). Here a hidden or absent navigation bar
+ * (no inset) has none to scrim.
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/graphics/SysUiScrim.java#onInsetsChanged
+ */
+internal fun onInsetsChanged(insets: Insets): SysUiScrim = SysUiScrim(
+    mDrawTopScrim = insets.top > 0,
+    mDrawBottomScrim = !insets.isVerticalBarLayout && !insets.isGestureMode && !insets.isTaskbarPresent && insets.bottom > 0
+)
+
+// The top mask's three stops (0x3DFFFFFF, 0x0AFFFFFF, 0x00FFFFFF at 0, 0.7, 1) painted in 0xFF222222, and the bottom one's two (0x00FFFFFF to
+// 0x2FFFFFFF) in the paint's default black: only the mask's alpha counts, the paint's colour gives the rest.
+private val mTopMaskBitmap = arrayOf(0f to Color(0x3D222222), 0.7f to Color(0x0A222222), 1f to Color(0x00222222))
+private val mBottomMaskBitmap = arrayOf(0f to Color(0x00000000), 1f to Color(0x2F000000))
+
+/**
+ * SysUiScrim.draw: the top and bottom scrims, over the wallpaper, drawn unless the wallpaper has dark text ([mHideSysUiScrim], isWorkspaceDarkText)
+ * and only while [mSysUiProgress] is over 0 (reapplySysUiAlpha: the paints' alpha is MAX_SYSUI_SCRIM_ALPHA times it). The top mask is
+ * TOP_MASK_HEIGHT_DP (70 dp) high from the top, the bottom one BOTTOM_MASK_HEIGHT_DP (200 dp) from the bottom.
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/graphics/SysUiScrim.java#draw
+ * not ported: mScreenOnListener, mAnimateScrimOnNextDraw and mSysUiAnimMultiplier, the 600 ms fade after the screen was off (platform: no screen-on tracker reaches a composable draw)
+ * not ported: createDitheredAlphaMask and ALPHA_MASK_BITMAP_WIDTH_DP, the 2 dp alpha bitmap (platform: Compose's gradient brush draws the same stops)
+ * not ported: setSize, skipScrimAnimation and the attach listener (platform: the draw scope knows its size)
+ */
+internal fun Modifier.draw(mHideSysUiScrim: Boolean, scrim: SysUiScrim, mSysUiProgress: () -> Float): Modifier = drawBehind {
+    if (!mHideSysUiScrim) {
+        val value = mSysUiProgress()
+        if (value <= 0f) return@drawBehind
+        val mTopMaskHeight = TOP_MASK_HEIGHT_DP.dp.toPx()
+        val mBottomMaskHeight = BOTTOM_MASK_HEIGHT_DP.dp.toPx()
+        val factor = Math.round(MAX_SYSUI_SCRIM_ALPHA * minOf(value, 1f)) / MAX_SYSUI_SCRIM_ALPHA.toFloat()
+        if (scrim.mDrawTopScrim) {
+            drawRect(Brush.verticalGradient(*mTopMaskBitmap, endY = mTopMaskHeight), size = Size(size.width, mTopMaskHeight), alpha = factor)
+        }
+        if (scrim.mDrawBottomScrim) {
+            translate(top = size.height - mBottomMaskHeight) {
+                drawRect(Brush.verticalGradient(*mBottomMaskBitmap, endY = mBottomMaskHeight), size = Size(size.width, mBottomMaskHeight), alpha = factor)
+            }
         }
     }
 }

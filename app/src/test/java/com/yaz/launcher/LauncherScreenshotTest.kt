@@ -103,6 +103,7 @@ import com.yaz.launcher.feature.home.Fixtures
 import com.yaz.launcher.feature.home.NoTrustListener
 import com.yaz.launcher.feature.home.HomeActions
 import com.yaz.launcher.feature.home.HomeContent
+import com.yaz.launcher.feature.home.Insets
 import com.yaz.launcher.feature.home.LocalShowLabels
 import com.yaz.launcher.ui.component.LocalLeftHanded
 import com.yaz.launcher.feature.home.Panel
@@ -418,6 +419,20 @@ class LauncherScreenshotTest {
     @Test
     fun home() = captureMultiDevice("home") {
         HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions())
+    }
+
+    // The bars over the wallpaper (point 46): SysUiScrim's top gradient under a shown status bar, then with the bottom one of three button
+    // navigation (the wallpaper here has no dark text, so both are drawn).
+    // Ported from captureMultiDevice of
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
+    @Test
+    fun homeStatusBar() = captureMultiDevice("home_status_bar") {
+        HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), insets = Insets(top = 63))
+    }
+
+    @Test
+    fun homeThreeButtons() = captureMultiDevice("home_three_buttons") {
+        HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), insets = Insets(top = 63, bottom = 126))
     }
 
     // Right to left (Arabic): the panels and the tabs stay on the edge their swipe comes from, the text and the apps read right to left. Robolectric

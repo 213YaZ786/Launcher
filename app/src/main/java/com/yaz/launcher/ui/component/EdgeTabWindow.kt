@@ -10,6 +10,7 @@ package com.yaz.launcher.ui.component
 // - The cross-window blur state is the app's own, rememberCrossWindowBlur (ZoneDialog.kt, AOSP's addCrossWindowBlurEnabledListener recipe).
 // - The window being a tab of the screen edge, like Samsung Edge panels' handle (https://developer.samsung.com/one-ui), only blurred: the user's
 //   wish is a patch of the wallpaper made soft, no fill and no rim.
+import com.yaz.launcher.R
 import com.yaz.launcher.feature.home.onSwipeDown
 import android.graphics.Color as PlatformColor
 import android.graphics.drawable.GradientDrawable
@@ -98,6 +99,12 @@ private fun TabWindowSetup(start: Boolean, value: Int, blur: Boolean) {
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
             )
             window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            // The window shows and leaves as the platform's fade_in (windowEnterAnimation, decelerate_quad, config_longAnimTime, 0 to 1) and fade_out
+            // (windowExitAnimation, accelerate_quad, config_mediumAnimTime, 1 to 0): the style EdgeTabWindowAnimation names android:anim/fade_in and
+            // fade_out, the window manager runs them as the tab's window is added and removed.
+            // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/res/res/anim/fade_in.xml
+            // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/res/res/anim/fade_out.xml
+            window.setWindowAnimations(R.style.EdgeTabWindowAnimation)
             // As wide as the tab and no wider: a Dialog window without the platform width fills the screen's width, and even not modal
             // it takes the swipes across the whole middle band. Window.setLayout sets the width and height of the window's attributes
             // (https://developer.android.com/reference/android/view/Window#setLayout(int,%20int), WindowManager.LayoutParams.width).

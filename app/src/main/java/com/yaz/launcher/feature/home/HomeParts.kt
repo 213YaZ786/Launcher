@@ -461,7 +461,7 @@ data class HomeActions(
  * to the theme on leaving the home screen; nothing without an activity (previews).
  */
 @Composable
-internal fun HomeSystemBars(hasScrim: Boolean, isMainColorDark: Boolean) {
+internal fun HomeSystemBars(allAppsProgress: () -> Float, navBarScrimHeight: Int, isMainColorDark: Boolean) {
     val systemUiController = LocalSystemUiController.current ?: return
     val wallpaperColorHints = LocalWallpaperColorHints.current
     val mNavScrimFlag = if (isMainColorDark) {
@@ -469,14 +469,56 @@ internal fun HomeSystemBars(hasScrim: Boolean, isMainColorDark: Boolean) {
     } else {
         SystemUiController.FLAG_LIGHT_NAV or SystemUiController.FLAG_LIGHT_STATUS
     }
+    // [allAppsProgress] is the panel's opening (0 closed, 1 open): the scrim view's alpha, and 1 minus the model's AllAppsTransitionController
+    // progress (0 open). The two flags change only when a threshold is crossed, so the bars do not recompose the home at each frame of a drag.
+    val scrimViewFlags by remember(isMainColorDark) {
+        derivedStateOf { allAppsProgress().let { updateSysUiColors(visible = it > 0f, alpha = it, backgroundAlpha = 1f, isScrimDark = isMainColorDark) } }
+    }
+    val allAppsFlags by remember(navBarScrimHeight, mNavScrimFlag) { derivedStateOf { setProgress(1f - allAppsProgress(), navBarScrimHeight, mNavScrimFlag) } }
     DisposableEffect(wallpaperColorHints, isMainColorDark) {
         systemUiController.updateUiState(SystemUiController.UI_STATE_BASE_WINDOW, supportsDarkText(wallpaperColorHints))
         onDispose { systemUiController.updateUiState(SystemUiController.UI_STATE_BASE_WINDOW, !isMainColorDark) }
     }
-    DisposableEffect(hasScrim, mNavScrimFlag) {
-        systemUiController.updateUiState(SystemUiController.UI_STATE_ALL_APPS, if (hasScrim) mNavScrimFlag else 0)
+    DisposableEffect(scrimViewFlags) {
+        systemUiController.updateUiState(SystemUiController.UI_STATE_SCRIM_VIEW, scrimViewFlags)
+        onDispose { systemUiController.updateUiState(SystemUiController.UI_STATE_SCRIM_VIEW, 0) }
+    }
+    DisposableEffect(allAppsFlags) {
+        systemUiController.updateUiState(SystemUiController.UI_STATE_ALL_APPS, allAppsFlags)
         onDispose { systemUiController.updateUiState(SystemUiController.UI_STATE_ALL_APPS, 0) }
     }
+}
+
+private const val STATUS_BAR_COLOR_FORCE_UPDATE_THRESHOLD = 0.9f
+private const val NAV_BAR_COLOR_FORCE_UPDATE_THRESHOLD = 0.1f
+
+/**
+ * ScrimView.updateSysUiColors: "use a light system UI (dark icons) if all apps is behind at least half of the status bar": the flags of
+ * UI_STATE_SCRIM_VIEW, the scrim [visible] with an [alpha] and a [backgroundAlpha] over the threshold, the icons dark on a light scrim
+ * ([isScrimDark] false), else 0. [alpha] is here the panel's opening, [backgroundAlpha] the panel's ground, whole.
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/views/ScrimView.java#updateSysUiColors
+ */
+internal fun updateSysUiColors(visible: Boolean, alpha: Float, backgroundAlpha: Float, isScrimDark: Boolean): Int {
+    // Use a light system UI (dark icons) if all apps is behind at least half of the status bar.
+    val threshold = STATUS_BAR_COLOR_FORCE_UPDATE_THRESHOLD
+    val forceChange = visible && alpha > threshold && backgroundAlpha > threshold
+    return if (forceChange) {
+        if (!isScrimDark) SystemUiController.FLAG_LIGHT_NAV or SystemUiController.FLAG_LIGHT_STATUS
+        else SystemUiController.FLAG_DARK_NAV or SystemUiController.FLAG_DARK_STATUS
+    } else {
+        0
+    }
+}
+
+/**
+ * AllAppsTransitionController.setProgress's last lines: the navigation bar's UI_STATE_ALL_APPS flags, [mNavScrimFlag] while all apps is nearly
+ * all in ([progress] under the threshold, the model's 0 being open) and the scrim under the bar has a height ([navBarScrimHeight], the navigation
+ * bar's inset), else 0.
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/allapps/AllAppsTransitionController.java#setProgress
+ */
+internal fun setProgress(progress: Float, navBarScrimHeight: Int, mNavScrimFlag: Int): Int {
+    val hasScrim = progress < NAV_BAR_COLOR_FORCE_UPDATE_THRESHOLD && navBarScrimHeight > 0
+    return if (hasScrim) mNavScrimFlag else 0
 }
 
 // A pinned activity with the app it belongs to, whose icon its cell shows: ActivityManager's shortcut is the activity's own
