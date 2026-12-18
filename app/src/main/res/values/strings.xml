@@ -7,6 +7,9 @@
     <!-- TalkBack's action on the wallpaper that opens the Apps panel (Trebuchet's all_apps_button_label) -->
     <string name="all_apps_button_label">Apps list</string>
 
+    <!-- The window's title at rest and the home's description (Launcher3's home_screen, LauncherState.getTitle) -->
+    <string name="home_screen">Home screen</string>
+
     <!-- The menu of a long press on the wallpaper -->
     <string name="menu_wallpaper">Wallpaper</string>
     <string name="menu_settings">Settings</string>

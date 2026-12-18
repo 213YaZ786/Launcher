@@ -11,7 +11,22 @@ package com.yaz.launcher.feature.home
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlin.math.exp
+import kotlin.math.min
+import kotlin.math.sign
 import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
@@ -215,22 +230,79 @@ internal fun Modifier.singleAxisSwipeGate(active: () -> Boolean): Modifier = poi
     val mTouchSlop = viewConfiguration.touchSlop
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        val mDownPos = down.position
+        val detector = BaseSwipeDetector(down)
         var idle = active()
         // BaseSwipeDetector.mState: DRAGGING once the drag may start.
         var dragging = false
-        do {
+        while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (idle && !dragging && event.changes.size == 1) {
-                val mDisplacement = change.position - mDownPos
+            if (!detector.onTouchEvent(event)) break
+            if (idle && !dragging && detector.isMove) {
+                val mDisplacement = detector.mDisplacement
                 val angle = atan2(abs(mDisplacement.y), abs(mDisplacement.x)) * (180f / PI.toFloat())
                 val mDir = if (angle <= HORIZONTAL_ANGLE_UPPER_BOUNDS) Direction.HORIZONTAL else Direction.VERTICAL
                 if (abs(mDir.extractDirection(mDisplacement)) > mTouchSlop) {
-                    if (shouldScrollStart(mDir, mDisplacement, mTouchSlop)) dragging = true else change.consume()
+                    if (shouldScrollStart(mDir, mDisplacement, mTouchSlop)) dragging = true else detector.activeChange(event)?.consume()
                 }
             }
-        } while (change.pressed)
+        }
+    }
+}
+
+/**
+ * BaseSwipeDetector.onTouchEvent's bookkeeping of the pointer that drags: ACTION_DOWN starts it ([mActivePointerId], [mDownPos], [mLastPos]),
+ * ACTION_MOVE sets [mDisplacement] from the active pointer, and ACTION_POINTER_UP of the active pointer hands the drag to the remaining one, whose
+ * position becomes the new down so the displacement carries on from where it was ("mDownPos.set(ev.getX(newPointerIdx) - (mLastPos.x -
+ * mDownPos.x), ...)"). Compose's events list every pointer, the lifted one marked as up: [onTouchEvent] says whether the gesture goes on.
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/touch/BaseSwipeDetector.java#onTouchEvent
+ * not ported: the velocity tracker, the scroll state machine with its listener (the draggables of Compose settle and report), mIsRtl (the home's
+ * frame is left to right), the trackpad flag (no trackpad gesture is read here), mIgnoreSlopWhenSettling (the draggable's own)
+ */
+internal class BaseSwipeDetector(down: PointerInputChange) {
+    private val INVALID_POINTER_ID = -1
+
+    // ACTION_DOWN: mActivePointerId = ev.getPointerId(0); mDownPos.set(ev.getX(), ev.getY()); mLastPos.set(mDownPos); mDisplacement.set(0, 0)
+    var mActivePointerId = down.id
+        private set
+    var mDownPos: Offset = down.position
+        private set
+    var mLastPos: Offset = down.position
+        private set
+    var mDisplacement: Offset = Offset.Zero
+        private set
+
+    /** True when the last event was an ACTION_MOVE of the active pointer, the one the displacement is judged on. */
+    var isMove = false
+        private set
+
+    /** The active pointer's change in [ev]. */
+    fun activeChange(ev: PointerEvent): PointerInputChange? = ev.changes.firstOrNull { it.id == mActivePointerId }
+
+    /** Reads [ev]; false once the last pointer is up (ACTION_UP or ACTION_CANCEL), the gesture over. */
+    fun onTouchEvent(ev: PointerEvent): Boolean {
+        isMove = false
+        // The action a Compose event stands for: a pointer that went up with another one still down is ACTION_POINTER_UP, the last one ACTION_UP.
+        val ptrIdx = ev.changes.indexOfFirst { it.changedToUpIgnoreConsumed() }
+        if (ptrIdx >= 0) {
+            // case MotionEvent.ACTION_POINTER_UP:
+            val ptrId = ev.changes[ptrIdx].id
+            val newPointerIdx = ev.changes.indexOfFirst { it.id != ptrId && it.pressed }
+            // case MotionEvent.ACTION_CANCEL, ACTION_UP: the gesture is over.
+            if (newPointerIdx < 0) return false
+            if (ptrId == mActivePointerId) {
+                mDownPos = ev.changes[newPointerIdx].position - (mLastPos - mDownPos)
+                mLastPos = ev.changes[newPointerIdx].position
+                mActivePointerId = ev.changes[newPointerIdx].id
+            }
+            return true
+        }
+        // case MotionEvent.ACTION_MOVE:
+        val pointerIndex = ev.changes.indexOfFirst { it.id == mActivePointerId }
+        if (pointerIndex == INVALID_POINTER_ID) return false
+        mDisplacement = ev.changes[pointerIndex].position - mDownPos
+        isMove = true
+        mLastPos = ev.changes[pointerIndex].position
+        return true
     }
 }
 
@@ -254,24 +326,26 @@ internal fun Modifier.onControllerInterceptTouchEvent(canInterceptTouch: (ev: Of
         awaitEachGesture {
             val ev = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val mDownPos = ev.position
+            val detector = BaseSwipeDetector(ev)
             // getSwipeDirection: the directions the controller will detect on an axis, none when canInterceptTouch refuses it.
             fun getSwipeDirection(mDir: Direction): Int = if (latest(mDownPos, size, mDir)) DIRECTION_BOTH else 0
             var isDraggingOrSettling = false
-            do {
+            while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull { it.id == ev.id } ?: break
-                if (!isDraggingOrSettling && event.changes.size == 1) {
-                    val mDisplacement = change.position - mDownPos
+                if (!detector.onTouchEvent(event)) break
+                if (!isDraggingOrSettling && detector.isMove) {
+                    // The displacement is the active pointer's: another finger takes the drag over when the first one lifts.
+                    val mDisplacement = detector.mDisplacement
                     val angle = atan2(abs(mDisplacement.y), abs(mDisplacement.x)) * (180f / PI.toFloat())
                     val mDir = if (angle <= HORIZONTAL_ANGLE_UPPER_BOUNDS) Direction.HORIZONTAL else Direction.VERTICAL
                     val directionsToDetectScroll = getSwipeDirection(mDir)
                     if (directionsToDetectScroll == 0) {
-                        if (abs(mDir.extractDirection(mDisplacement)) > mTouchSlop) change.consume()
+                        if (abs(mDir.extractDirection(mDisplacement)) > mTouchSlop) detector.activeChange(event)?.consume()
                     } else if (shouldScrollStart(mDir, mDisplacement, mTouchSlop, directionsToDetectScroll)) {
                         isDraggingOrSettling = true
                     }
                 }
-            } while (change.pressed)
+            }
         }
     }
 }
@@ -443,3 +517,144 @@ private fun <T> AnchoredDraggableState<T>.closeConnection(
         return velocityOf(alongVelocity(available))
     }
 }
+
+/** ActivityAllAppsContainerView.PULL_MULTIPLIER: the share of the overshoot that the container's edge effect takes as a pull. */
+private const val PULL_MULTIPLIER = .02f
+
+// EdgeEffect's stretch constants (its spring: NATURAL_FREQUENCY and DAMPING_RATIO; its stretch's intensities).
+private const val NATURAL_FREQUENCY = 24.657f
+private const val DAMPING_RATIO = 0.98f
+private const val LINEAR_STRETCH_INTENSITY = 0.016f
+private const val EXP_STRETCH_INTENSITY = 0.016f
+private const val SCROLL_DIST_AFFECTED_BY_EXP_STRETCH = 0.33f
+
+/**
+ * The edge effect the Apps container pulls (SpringRelativeLayout's mEdgeGlowBottom, its stretch type): [onPull] adds a distance, [onRelease] lets it
+ * go back on EdgeEffect's stretch spring, and [stretch] is the intensity the panel is stretched by along its way in (dampStretchVector).
+ * Differences: EdgeEffect hands its distance to RenderNode.stretch, hidden from apps, so the panel is scaled about its edge (graphicsLayer,
+ * [allAppsStretch]); its glow and alpha (the older glow type) and the displacement argument (where the finger is across the edge) are not used by
+ * the stretch.
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/java/android/widget/EdgeEffect.java#onPull
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/java/android/widget/EdgeEffect.java#onRelease
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/java/android/widget/EdgeEffect.java#dampStretchVector
+ * not ported: onAbsorb (the fling's absorb of addSpringFromFlingUpdateListener: the panels settle on the release's own curve), onPullDistance and
+ * getDistance (no nested scroll feeds this effect), draw and update (the stretch is drawn by [allAppsStretch], the glow type has no counterpart),
+ * calculateDistanceFromGlowValues (no glow), the linear take-over of updateSpring (the spring alone settles within a frame of it)
+ */
+class AllAppsPull {
+    private var mPullDistance = 0f
+    private var pulling = false
+    private var recede: Job? = null
+
+    /** The distance, 0 to 1 of the panel's length. */
+    var mDistance by mutableFloatStateOf(0f)
+        private set
+
+    /** EdgeEffect.onPull(deltaDistance), the stretch type: "Don't allow stretch beyond 1". */
+    fun onPull(deltaDistance: Float) {
+        recede?.cancel()
+        if (!pulling) {
+            // Restore the mPullDistance to the fraction it is currently showing -- we want to "catch" the current stretch value.
+            mPullDistance = mDistance
+            pulling = true
+        }
+        mPullDistance += deltaDistance
+        mPullDistance = min(1f, mPullDistance)
+        mDistance = max(0f, mPullDistance)
+    }
+
+    /** EdgeEffect.onRelease(): the distance goes back to 0 on the stretch spring, started in [scope]. */
+    fun onRelease(scope: CoroutineScope) {
+        mPullDistance = 0f
+        if (!pulling) return
+        pulling = false
+        recede = scope.launch {
+            animate(mDistance, 0f, 0f, spring(DAMPING_RATIO, NATURAL_FREQUENCY * NATURAL_FREQUENCY)) { value, _ -> mDistance = max(0f, value) }
+        }
+    }
+
+    /** The intensity of the stretch now: EdgeEffect.dampStretchVector of the distance. */
+    val stretch: Float get() = dampStretchVector(mDistance)
+
+    private fun dampStretchVector(normalizedVec: Float): Float {
+        val sign = if (normalizedVec > 0) 1f else -1f
+        val overscroll = abs(normalizedVec)
+        val linearIntensity = LINEAR_STRETCH_INTENSITY * overscroll
+        val scalar = Math.E / SCROLL_DIST_AFFECTED_BY_EXP_STRETCH
+        val expIntensity = EXP_STRETCH_INTENSITY * (1 - exp(-overscroll * scalar))
+        return sign * (linearIntensity + expIntensity).toFloat()
+    }
+}
+
+/** The pulls of the three edges that can hold the Apps panel. */
+class AllAppsPulls {
+    val left = AllAppsPull()
+    val right = AllAppsPull()
+    val bottom = AllAppsPull()
+}
+
+/** Stretches the Apps panel by its [pull] about [origin], its edge of entry (the stand-in for RenderNode.stretch, see [AllAppsPull]). */
+internal fun Modifier.allAppsStretch(pull: AllAppsPull, vertical: Boolean, origin: TransformOrigin): Modifier = graphicsLayer {
+    val vec = pull.stretch
+    transformOrigin = origin
+    if (vertical) scaleY = 1f + vec else scaleX = 1f + vec
+}
+
+/**
+ * The drag past the open end of the Apps panel: AbstractStateChangeTouchController's onDrag overshoot branch ("mAllAppsOvershootStarted = true;
+ * mLauncher.getAppsView().onPull(progress - 1f, progress - 1f)" once the progress reaches 1 and, dragging on from Apps, -progress once it falls to
+ * 0) and onDragEnd's "mAppsView.onRelease()" when the finger lifts. ActivityAllAppsContainerView.onPull scales its arguments by PULL_MULTIPLIER.
+ * The progress is the share of the way to [open] the unclamped drag has covered (the state's offset at the down, plus the active pointer's
+ * displacement less the touch slop, over the travel), so one expression gives both branches of the original. The events are read on the Initial pass
+ * and left alone.
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/touch/AbstractStateChangeTouchController.java#onDrag
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/touch/AbstractStateChangeTouchController.java#onDragEnd
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Trebuchet/lineage-22.2/src/com/android/launcher3/allapps/ActivityAllAppsContainerView.java#onPull
+ * Differences: it releases at every end of a drag (the original only when the release settles on Apps, and leaves the stretch otherwise).
+ * not ported: mDisplacementShift and reinitCurrentAnimation (one state with anchors, no animation to rebuild), mFlingBlockCheck (point 25's note on
+ * FlingBlockCheck), mCurrentAnimation's play fraction (the draggable moves the panel), the speed of the release (onDragEnd's duration is
+ * [settleSpec]'s), addSpringFromFlingUpdateListener (the fling's absorb, see [AllAppsPull])
+ */
+internal fun <T> Modifier.allAppsOvershoot(state: AnchoredDraggableState<T>, open: T, vertical: Boolean, pull: AllAppsPull, enabled: Boolean): Modifier =
+    if (!enabled) this else pointerInput(state, open, pull) {
+        val mTouchSlop = viewConfiguration.touchSlop
+        coroutineScope {
+            val scope = this
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val detector = BaseSwipeDetector(down)
+                val travel = state.anchors.positionOf(open)
+                // mProgressMultiplier: the way in is the way of the open anchor, whose offset is the whole progress.
+                val mProgressMultiplier = 1f / travel
+                val mStartProgress = state.offsetOrZero() * mProgressMultiplier
+                var mAllAppsOvershootStarted = false
+
+                fun onDrag(displacement: Float) {
+                    val deltaProgress = mProgressMultiplier * displacement
+                    val progress = deltaProgress + mStartProgress
+                    if (progress >= 1) {
+                        mAllAppsOvershootStarted = true
+                        // 1f, value when all apps container hit the top
+                        pull.onPull(PULL_MULTIPLIER * (progress - 1f))
+                    }
+                }
+
+                fun onDragEnd() {
+                    if (mAllAppsOvershootStarted) {
+                        pull.onRelease(scope)
+                        mAllAppsOvershootStarted = false
+                    }
+                }
+
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (!detector.onTouchEvent(event)) break
+                    if (!detector.isMove || travel.isNaN() || travel == 0f) continue
+                    val along = if (vertical) detector.mDisplacement.y else detector.mDisplacement.x
+                    // The drag starts once the displacement passes the slop, and counts from there.
+                    if (abs(along) > mTouchSlop) onDrag(along - sign(along) * mTouchSlop)
+                }
+                onDragEnd()
+            }
+        }
+    }

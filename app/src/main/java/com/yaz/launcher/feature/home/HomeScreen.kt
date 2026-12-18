@@ -78,13 +78,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import com.yaz.launcher.HomeKeyTarget
+import com.yaz.launcher.LocalHomeKeys
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.LayoutDirection
@@ -356,10 +361,15 @@ fun HomeContent(
     dateMode: DateMode = DateMode.BOTH,
     /** An intent's ask for the Apps panel on a tab (Launcher.showAllAppsFromIntent), null when none, answered once by [onAppsTabShown]. */
     appsTab: Int? = null,
-    onAppsTabShown: () -> Unit = {}
+    onAppsTabShown: () -> Unit = {},
+    /** The haptics of the openings (a test counts through its own). */
+    haptics: Haptics = rememberHaptics(),
+    /** The stretch of the Apps panel pulled past its open end (a test reads them). */
+    pulls: AllAppsPulls = remember { AllAppsPulls() },
+    /** Where the wallpaper's tap goes in place of WallpaperManager.sendWallpaperCommand (a test reads it): the command and the screen place. */
+    sendWallpaperCommand: ((command: String, x: Int, y: Int) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
-    val haptics = rememberHaptics()
     val density = LocalDensity.current
     // The real direction of the screen, saved before the physical frame below sets it to left to right (Kvaesitso's MusicWidget saves nothing, it
     // needs no direction inside its provider): the content of each panel gets it back.
@@ -472,8 +482,26 @@ fun HomeContent(
                 side.targetValue == Side.CLOSED && sheet.targetValue == Sheet.CLOSED
         }.distinctUntilChanged().drop(1).filter { it }.collect { refresh() }
     }
-    LaunchedEffect(side.settledValue, sheet.settledValue) {
-        if (side.settledValue != Side.CLOSED || sheet.settledValue != Sheet.CLOSED) haptics.tick()
+    // AllAppsTransitionController.setStateWithAnimation: "This controls both haptics for tapping on QSB and going to all apps": one
+    // performHapticFeedback(VIRTUAL_KEY) when a transition from the NORMAL state starts (a drag or a tab), none when it settles, and the edge tab's
+    // own tick on its tap is off (Pop.kt's `tick`), so a tab buzzes once.
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/allapps/AllAppsTransitionController.java#setStateWithAnimation
+    // not ported: MSDLPlayerWrapper's tokens (Flags.msdlFeedback: SWIPE_THRESHOLD_INDICATOR for a drag, TAP_HIGH_EMPHASIS for a tap; the platform's
+    // haptics stay the kit's), FLAG_IGNORE_VIEW_SETTING (the kit's Haptics respects the system setting), the condition on ALL_APPS (Recents buzzes as
+    // Apps here, requests.md point 25)
+    // The title and the window state event once a panel has settled open: StateTitles.getTitle, Launcher.onStateSetEnd.
+    val titles = StateTitles(stringResource(R.string.home_screen), stringResource(R.string.entry_apps), stringResource(R.string.entry_recents))
+    val opened = if (side.settledValue == Side.LEFT) layout.left else if (side.settledValue == Side.RIGHT) layout.right else if (sheet.settledValue == Sheet.OPEN) layout.bottom else PanelKind.NONE
+    OnStateSetEnd(LocalView.current.context.findActivity(), titles.getTitle(opened))
+    val performHapticFeedback by rememberUpdatedState(haptics)
+    LaunchedEffect(side, sheet) {
+        var isInNormal: Boolean? = null
+        snapshotFlow {
+            abs(side.offsetOrZero()) < 0.5f && abs(sheet.offsetOrZero()) < 0.5f && side.targetValue == Side.CLOSED && sheet.targetValue == Sheet.CLOSED
+        }.distinctUntilChanged().collect { toNormal ->
+            if (isInNormal == true && !toNormal) performHapticFeedback.tick()
+            isInNormal = toNormal
+        }
     }
 
     // The panels shut when an app starts, App info opens or a shortcut starts.
@@ -592,6 +620,35 @@ fun HomeContent(
     // The swipe down for the shade, null when off; the edge tabs' windows read it too (they are windows of their own).
     val shadeSwipe: (() -> Unit)? = if (swipeDown == SwipeDown.NOTIFICATIONS) actions.openNotifications else null
 
+    // What KeyboardShortcutsDelegate asks of the Launcher (mLauncher.isInState, getStateManager().goToState, getAppsView().isInAllApps,
+    // AbstractFloatingView.getTopOpenView, closeOpenViews, showDefaultOptions), answered by the home while it is composed ([HomeKeyTarget]).
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/KeyboardShortcutsDelegate.java#onKeyDown
+    val mLauncher = LocalHomeKeys.current
+    val currentLayout by rememberUpdatedState(layout)
+    // The panel that is open or opening, whose kind says the state: ALL_APPS (Apps) or OVERVIEW (Recents).
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/KeyboardShortcutsDelegate.java#onKeyDown
+    val openKind = if (side.targetValue == Side.LEFT) currentLayout.left else if (side.targetValue == Side.RIGHT) currentLayout.right
+        else if (sheet.targetValue == Sheet.OPEN) currentLayout.bottom else PanelKind.NONE
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/KeyboardShortcutsDelegate.java#onKeyUp
+    val target = HomeKeyTarget(
+        isInNormal = { !anyOpen },
+        isInAllApps = { openKind == PanelKind.APPS },
+        isInOverview = { openKind == PanelKind.RECENTS },
+        // goToState(ALL_APPS): the tabs' own door to the Apps panel, TalkBack's "Apps list" action.
+        // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/KeyboardShortcutsDelegate.java#onKeyShortcut
+        goToAllApps = { allApps.firstOrNull { it.first == appsListLabel }?.also { it.second() } != null },
+        goToNormal = close,
+        // AbstractFloatingView.getTopOpenView(mLauncher).close(true), closeOpenViews() and showDefaultOptions(x, y) of KeyboardShortcutsDelegate.
+        // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/KeyboardShortcutsDelegate.java#onKeyDown
+        closeTopOpenView = { getTopOpenView(dragLayer)?.takeIf { !it.leaving }?.also { it.close() } != null },
+        closeOpenViews = { for (i in 0 until dragLayer.getChildCount()) dragLayer.getChildAt(i).close() },
+        showDefaultOptions = { x, y -> wallpaperMenu.open(x, y) }
+    )
+    DisposableEffect(mLauncher, target) {
+        mLauncher?.target = target
+        onDispose { if (mLauncher?.target === target) mLauncher.target = null }
+    }
+
     CompositionLocalProvider(
         LocalContentColor provides MaterialTheme.colorScheme.onSurface,
         LocalIconStyle provides IconStyle(iconShape, themedIcons),
@@ -676,7 +733,8 @@ fun HomeContent(
         // The bottom edge stays Android's: the home and quick-switch gestures start in the navigation bar and the mandatory system gesture inset,
         // so a drag that went down there never moves the sheet (the guide's "Conflicts with home or quick-switch gestures",
         // https://developer.android.com/develop/ui/views/touch-and-input/gestures/gesturenav, which reads the mandatory system gesture insets).
-        val bottomBand = WindowInsets.mandatorySystemGestures.union(WindowInsets.navigationBars)
+        val navigationBarInsets = WindowInsets.navigationBars
+        val bottomBand = WindowInsets.mandatorySystemGestures.union(navigationBarInsets)
 
         Box(
             Modifier
@@ -710,8 +768,13 @@ fun HomeContent(
                         side.offsetOrZero() == 0f && sheet.offsetOrZero() == 0f &&
                             side.targetValue == Side.CLOSED && sheet.targetValue == Sheet.CLOSED && !wallpaperMenu.shown
                     },
+                    // StatusBarTouchController.canInterceptTouch: not from the navigation bar (dp.getInsets().bottom).
+                    bottomInset = { navigationBarInsets.getBottom(density).toFloat() },
                     onSwipeDown = actions.openNotifications
                 )
+                .allAppsOvershoot(sheet, Sheet.OPEN, vertical = true, pull = pulls.bottom, enabled = hasBottom && layout.bottom == PanelKind.APPS)
+                .allAppsOvershoot(side, Side.LEFT, vertical = false, pull = pulls.left, enabled = hasLeft && layout.left == PanelKind.APPS)
+                .allAppsOvershoot(side, Side.RIGHT, vertical = false, pull = pulls.right, enabled = hasRight && layout.right == PanelKind.APPS)
                 // What is decided when a finger goes down, before the drags see it: whether it went down in the system's gesture band (refused once
                 // per gesture, as Trebuchet's AbstractStateChangeTouchController does at ACTION_DOWN, mNoIntercept = !canInterceptTouch(ev); the
                 // draggables below keep their `enabled` to the panels' state, so a gesture that follows another at once finds them ready for its
@@ -745,7 +808,9 @@ fun HomeContent(
                     .drawBehind { drawRect(scrim, alpha = (dim * ShadeInterpolation.getNotificationScrimAlpha(progress())).coerceIn(0f, 1f)) }
                     .then(
                         if (anyOpen) {
-                            Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = close)
+                            // The scrim has no name for TalkBack: Back and the panel's own actions close it (requests.md point 22), so its click is
+                            // cleared from the semantics tree (the clearing modifier is outside, so it clears the click inside it).
+                            Modifier.clearAndSetSemantics { }.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = close)
                         } else {
                             Modifier
                                 .then(wallpaperMenu.tracker)
@@ -763,18 +828,19 @@ fun HomeContent(
                                     showDefaultOptions = { x, y -> wallpaperMenu.open(x, y) },
                                     onWallpaperTap = { position, secondary ->
                                         val position0 = IntArray(2).also { rootView.getLocationOnScreen(it) }
-                                        runCatching {
-                                            WallpaperManager.getInstance(rootView.context).sendWallpaperCommand(
-                                                rootView.windowToken,
-                                                if (secondary) WallpaperManager.COMMAND_SECONDARY_TAP else WallpaperManager.COMMAND_TAP,
-                                                position0[0] + position.x.toInt(), position0[1] + position.y.toInt(), 0, null
-                                            )
+                                        val command = if (secondary) WallpaperManager.COMMAND_SECONDARY_TAP else WallpaperManager.COMMAND_TAP
+                                        val x = position0[0] + position.x.toInt()
+                                        val y = position0[1] + position.y.toInt()
+                                        if (sendWallpaperCommand != null) sendWallpaperCommand(command, x, y) else runCatching {
+                                            WallpaperManager.getInstance(rootView.context).sendWallpaperCommand(rootView.windowToken, command, x, y, 0, null)
                                         }
                                     }
                                 )
                                 // The node's actions only while no panel is open (AccessibilityActionsView is important for accessibility in NORMAL only).
                                 // A long press with no touch opens the options about the middle, as KeyboardShortcutsDelegate's showDefaultOptions(-1, -1).
                                 .semantics {
+                                    // The home's node is "Home screen" (LauncherState.getTitle's words), its actions below.
+                                    contentDescription = titles.getTitle(PanelKind.NONE)
                                     onLongClick(label = homeOptions) { wallpaperMenu.open(-1f, -1f); true }
                                     customActions = createAccessibilityNodeInfo(allApps, wallpaperItems)
                                 }
@@ -818,7 +884,8 @@ fun HomeContent(
                     progress = leftProgress, travelX = { -sideTravel + side.offsetOrZero() },
                     close = remember(side, flingVelocity, sideSuccess) { side.closeWithScroll(Side.LEFT, flingVelocity, sideSuccess) { gridAtStart } },
                     open = leftVisible || side.targetValue == Side.LEFT,
-                    workScroll = workScroll
+                    workScroll = workScroll,
+                    pull = pulls.left
                 )
             }
             if (hasRight) {
@@ -829,7 +896,8 @@ fun HomeContent(
                     progress = rightProgress, travelX = { sideTravel + side.offsetOrZero() },
                     close = remember(side, flingVelocity, sideSuccess) { side.closeWithScroll(Side.RIGHT, flingVelocity, sideSuccess) { gridAtStart } },
                     open = rightVisible || side.targetValue == Side.RIGHT,
-                    workScroll = workScroll
+                    workScroll = workScroll,
+                    pull = pulls.right
                 )
             }
             val bottomOpen = bottomVisible || sheet.targetValue == Sheet.OPEN
@@ -864,6 +932,7 @@ fun HomeContent(
                         .fillMaxWidth()
                         .height(bottomAppsHeight)
                         .graphicsLayer { translationY = bottomTravel + sheet.offsetOrZero() }
+                        .allAppsStretch(pulls.bottom, vertical = true, origin = TransformOrigin(0.5f, 1f))
                         .then(if (bottomOpen) Modifier else Modifier.clearAndSetSemantics { })
                 )
                 PanelKind.NONE -> Unit
@@ -926,7 +995,9 @@ private fun BoxScope.SidePanel(
     travelX: () -> Float,
     close: androidx.compose.ui.input.nestedscroll.NestedScrollConnection,
     open: Boolean,
-    workScroll: Int
+    workScroll: Int,
+    /** The stretch of the Apps panel pulled past its open end. */
+    pull: AllAppsPull
 ) {
     val left = edge == Panel.LEFT
     // Closed, the panel stays composed off the screen and is hidden from accessibility services.
@@ -943,6 +1014,7 @@ private fun BoxScope.SidePanel(
                 .width(width)
                 .fillMaxHeight()
                 .graphicsLayer { translationX = travelX() }
+                .allAppsStretch(pull, vertical = false, origin = TransformOrigin(if (left) 0f else 1f, 0.5f))
                 .then(semantics),
             close = close,
             workScroll = workScroll
@@ -1017,6 +1089,50 @@ internal fun allAppsIconSizeInCell(allAppsIconSizePx: Int, allAppsCellWidthPx: I
     return allAppsIconSizePx
 }
 
+/**
+ * LauncherState.getTitle: the title of a state, R.string.home_screen for every state of the model's; here the panel's name for a panel settled
+ * open (Apps, Recents), the home's otherwise.
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/LauncherState.java#getTitle
+ */
+internal class StateTitles(private val home: String, private val apps: String, private val recents: String) {
+    fun getTitle(state: PanelKind): String = when (state) {
+        PanelKind.NONE -> home
+        PanelKind.APPS -> apps
+        PanelKind.RECENTS -> recents
+    }
+}
+
+/**
+ * Launcher.onStateSetEnd, the part a screen reader hears: "dispatch window state changed" (getWindow().getDecorView().sendAccessibilityEvent(
+ * TYPE_WINDOW_STATE_CHANGED)), then "Set screen title for Talkback" (setTitle(state.getTitle())), in that order.
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#onStateSetEnd
+ * not ported: getAppWidgetHolder().setStateIsNormal, setClipChildren, finishAutoCancelActionMode, removeActivityFlags, sendStateEventToTest, the
+ * NORMAL state's install queue and rotation request (RotationHelper's), the Apps reset and its exit log (no widgets, workspace, action mode, test
+ * protocol, install queue or stats here)
+ */
+internal fun onStateSetEnd(launcher: android.app.Activity?, state: String) {
+    // dispatch window state changed
+    launcher?.window?.decorView?.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+    // Set screen title for Talkback
+    launcher?.title = state
+}
+
+/**
+ * Runs [onStateSetEnd] each time the settled [state] changes, never for the one the home started in (Launcher.onCreate set its title,
+ * setTitle(R.string.home_screen)): [mPrevLauncherState] is the state it last ended on.
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#onStateSetEnd
+ */
+@Composable
+internal fun OnStateSetEnd(launcher: android.app.Activity?, state: String) {
+    var mPrevLauncherState by remember { mutableStateOf(state) }
+    LaunchedEffect(state) {
+        if (state != mPrevLauncherState) {
+            mPrevLauncherState = state
+            onStateSetEnd(launcher, state)
+        }
+    }
+}
+
 /** The name of a panel, the description of its edge tab. */
 @Composable
 private fun panelName(kind: PanelKind): String = stringResource(if (kind == PanelKind.RECENTS) R.string.entry_recents else R.string.entry_apps)
@@ -1066,17 +1182,16 @@ private const val STATE_COMPLETED = 3
 private fun isMouseRightClickDownOrMove(ev: PointerEvent): Boolean =
     ev.changes.first().type == PointerType.Mouse && ev.buttons.isSecondaryPressed
 
-// CheckLongPressHelper.isStylusButtonPressed: a stylus with its button pressed.
-// (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/CheckLongPressHelper.java#isStylusButtonPressed)
-private fun isStylusButtonPressed(ev: PointerEvent): Boolean =
-    ev.changes.first().type == PointerType.Stylus && ev.buttons.isSecondaryPressed
+// not ported: CheckLongPressHelper.isStylusButtonPressed (WorkspaceTouchListener of 23.0 opens its menu by a mouse's right click only, not a stylus
+// button: requests.md point 24)
 
 // The touch listener of the bare wallpaper, WorkspaceTouchListener.onTouch: a long press (the system's timeout, GestureDetector.onLongPress) shows the
 // default options at the touch point, only inside the window less the system insets and the edge margin (mTempRect.inset(edgeMarginPx)); it is
-// cancelled once the finger moves past twice the touch slop, or when another gesture took the touch (mWorkspace.isHandlingTouch); a mouse right
-// click (TouchUtil.isMouseRightClickDownOrMove) or a stylus with its button down (CheckLongPressHelper.isStylusButtonPressed) shows them at once.
-// The up of a touch nobody took is Workspace.onWallpaperTap: COMMAND_TAP for the first finger, COMMAND_SECONDARY_TAP for another one (the callback
-// sends it to the wallpaper). The shape of the gesture loop is detectTapGestures' (Compose's tap recipe, waitForLongPress and consumeUntilUp).
+// cancelled once the finger moves past the touch slop (GestureDetector removes its LONG_PRESS message there, the listener's own check at twice
+// the slop never comes first), when a second finger goes down (cancelTaps), or when another gesture took the touch (mWorkspace.isHandlingTouch);
+// a mouse right click (TouchUtil.isMouseRightClickDownOrMove) shows them at once, a stylus button does not (requests.md point 24).
+// The up of a touch nobody took is Workspace.onWallpaperTap, also after the menu opened: COMMAND_TAP for the first finger, COMMAND_SECONDARY_TAP
+// for another one (the callback sends it to the wallpaper). The shape of the gesture loop is detectTapGestures' (Compose's tap recipe, waitForLongPress and consumeUntilUp).
 // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/touch/WorkspaceTouchListener.java#onTouch)
 // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/Workspace.java#onWallpaperTap)
 // (https://github.com/androidx/androidx/blob/androidx-main/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/gestures/TapGestureDetector.kt#detectTapGestures)
@@ -1120,27 +1235,77 @@ private fun Modifier.workspaceTouchListener(
         if (handleLongPress) {
             mLongPressState = STATE_REQUESTED
             // Mouse right button's ACTION_DOWN should immediately show menu
-            if (isMouseRightClickDownOrMove(currentEvent) || isStylusButtonPressed(currentEvent)) maybeShowMenu()
+            if (isMouseRightClickDownOrMove(currentEvent)) maybeShowMenu()
+        }
+        // GestureDetector.onTouchEvent's own state: the LONG_PRESS message (armed at the down, removed when the finger leaves the tap region, when a
+        // second finger goes down, or at the up) and the focus point of the fingers.
+        // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/java/android/view/GestureDetector.java#onTouchEvent
+        // not ported: onTouchEvent's double tap, fling, scroll, deep press, context click and velocity tracking (the listener keeps only the long
+        // press and the tap region), the ambiguous gesture classification (no touch classifier here)
+        val mTouchSlopSquare = viewConfiguration.touchSlop.toInt() * viewConfiguration.touchSlop.toInt()
+        var mAlwaysInTapRegion = true
+        var mHandlerHasLongPress = mLongPressState == STATE_REQUESTED
+        var mDownFocusX = mTouchDownPoint.x
+        var mDownFocusY = mTouchDownPoint.y
+        // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/core/java/android/view/GestureDetector.java#cancelTaps
+        fun cancelTaps() {
+            mHandlerHasLongPress = false
+            mAlwaysInTapRegion = false
         }
         var lastUptime = ev.uptimeMillis
         while (true) {
-            val event = if (mLongPressState == STATE_REQUESTED) {
+            val event = if (mHandlerHasLongPress) {
                 withTimeoutOrNull(ev.uptimeMillis + viewConfiguration.longPressTimeoutMillis - lastUptime) { awaitPointerEvent() }
             } else {
                 awaitPointerEvent()
             }
             if (event == null) {
-                // GestureDetector.onLongPress
+                // GestureDetector.dispatchLongPress, then the listener's onLongPress
+                mHandlerHasLongPress = false
                 maybeShowMenu()
                 continue
             }
             lastUptime = event.changes.first().uptimeMillis
             val action = event.changes.firstOrNull { it.id == ev.id } ?: break
-            event.changes.firstOrNull { it.id != ev.id && it.changedToUp() }?.let { onWallpaperTap(it.position, true) }
+            // Determine focal point: the fingers' mean, the one that goes up left out while another stays down.
+            val pointerUp = event.changes.any { it.changedToUpIgnoreConsumed() } && event.changes.any { it.pressed }
+            val skipIndex = if (pointerUp) event.changes.indexOfFirst { it.changedToUpIgnoreConsumed() } else -1
+            var sumX = 0f
+            var sumY = 0f
+            val count = event.changes.size
+            for (i in 0 until count) {
+                if (skipIndex == i) continue
+                sumX += event.changes[i].position.x
+                sumY += event.changes[i].position.y
+            }
+            val div = if (pointerUp) count - 1 else count
+            val focusX = sumX / div
+            val focusY = sumY / div
+            if (event.changes.any { it.id != ev.id && it.changedToDownIgnoreConsumed() }) {
+                // case MotionEvent.ACTION_POINTER_DOWN: cancel long press and taps
+                mDownFocusX = focusX
+                mDownFocusY = focusY
+                cancelTaps()
+            } else if (pointerUp) {
+                // case MotionEvent.ACTION_POINTER_UP:
+                mDownFocusX = focusX
+                mDownFocusY = focusY
+            } else if (mAlwaysInTapRegion && event.changes.none { it.changedToUpIgnoreConsumed() }) {
+                // case MotionEvent.ACTION_MOVE: the finger left the tap region once it is past the touch slop, and the LONG_PRESS message goes
+                val deltaX = (focusX - mDownFocusX).toInt()
+                val deltaY = (focusY - mDownFocusY).toInt()
+                val distance = (deltaX * deltaX) + (deltaY * deltaY)
+                if (distance > mTouchSlopSquare) cancelTaps()
+            }
+            // The other finger's lift is ACTION_POINTER_UP: Workspace.onWallpaperTap(ev), as the first finger's ACTION_UP below.
+            event.changes.firstOrNull { it.id != ev.id && it.changedToUpIgnoreConsumed() }?.let { onWallpaperTap(it.position, true) }
             if (mLongPressState == STATE_PENDING_PARENT_INFORM || mLongPressState == STATE_COMPLETED) {
-                // We have handled the touch, so nobody needs to know anything anymore.
+                // We have handled the touch, so nobody needs to know anything anymore; the wallpaper still gets its tap on the up, "if
+                // (!mWorkspace.isHandlingTouch()) mWorkspace.onWallpaperTap(ev)" being outside the long press states.
                 mLongPressState = STATE_COMPLETED
+                val lifted = action.changedToUpIgnoreConsumed()
                 event.changes.forEach { it.consume() }
+                if (lifted) onWallpaperTap(action.position, false)
                 if (!action.pressed) break
                 continue
             }
@@ -1150,7 +1315,6 @@ private fun Modifier.workspaceTouchListener(
             }
             if (mLongPressState == STATE_REQUESTED) {
                 if ((action.position - mTouchDownPoint).getDistance() > mTouchSlop) cancelLongPress()
-                else if (isStylusButtonPressed(event)) maybeShowMenu()
             }
             if (action.changedToUp()) {
                 onWallpaperTap(action.position, false)
@@ -1171,7 +1335,8 @@ private fun EdgeEntry(label: String, left: Boolean, direction: LayoutDirection, 
     Box(
         Modifier
             .size(width = 48.dp, height = 96.dp)
-            .sinkClickable(label, onClick = onClick)
+            // No tick of its own: the panel that opens gives the one haptic (AllAppsTransitionController's, requests.md point 25).
+            .sinkClickable(label, tick = false, onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = label },
         contentAlignment = if (left) Alignment.CenterStart else Alignment.CenterEnd
     ) {

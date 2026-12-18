@@ -74,7 +74,7 @@ fun EdgeTab(start: Boolean, strength: Int, label: String, shown: Boolean, onClic
                 .size(TAB_WIDTH, TAB_HEIGHT)
                 .clearAndSetSemantics { }
                 .onSwipeDown(enabled = onSwipeDown != null, idle = { true }, onSwipeDown = { onSwipeDown?.invoke() })
-                .sinkClickable(label, onClick = onClick)
+                .sinkClickable(label, tick = false, onClick = onClick)
         )
     }
 }

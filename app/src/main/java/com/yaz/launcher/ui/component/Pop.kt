@@ -49,13 +49,14 @@ fun Modifier.entrancePop(seen: MutableSet<String>, key: String, index: Int = 0):
 
 /**
  * A tap target that sinks a little under the finger (RoundAction's press), with the haptic tick of every tap, and a long press
- * when [onLongClick] is given.
+ * when [onLongClick] is given; [tick] false when the tap's result gives its own haptic (an edge tab's panel opening, requests.md point 25).
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.sinkClickable(
     label: String,
     depth: Float = 0.88f,
     onLongClick: (() -> Unit)? = null,
+    tick: Boolean = true,
     onClick: () -> Unit
 ): Modifier = composed {
     val haptics = rememberHaptics()
@@ -73,7 +74,7 @@ fun Modifier.sinkClickable(
         onClickLabel = label,
         onLongClick = onLongClick,
         onClick = {
-            haptics.tick()
+            if (tick) haptics.tick()
             onClick()
         }
     )

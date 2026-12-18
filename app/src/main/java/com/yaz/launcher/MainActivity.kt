@@ -14,6 +14,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.lifecycle.lifecycleScope
 import com.yaz.launcher.data.settings.SettingsStore
@@ -92,6 +93,10 @@ class MainActivity : ComponentActivity() {
         mOldRotation = ContextCompat.getDisplayOrDefault(this).rotation
         rotationHelper.initialize()
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        // Launcher.onCreate: setTitle(R.string.home_screen), the window's title at rest (TalkBack announces it); HomeContent sets it again as the
+        // state changes (Launcher.onStateSetEnd).
+        // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#onCreate
+        setTitle(R.string.home_screen)
         // The preference changes in Settings, another activity: LauncherPrefs' listener, here the settings flow, followed while the activity exists.
         lifecycleScope.launch {
             store.settings.map { it.allowRotation }.distinctUntilChanged().collect { rotationHelper.onPrefChanged() }
@@ -103,10 +108,35 @@ class MainActivity : ComponentActivity() {
         wallpaperColorHints = hintsOfWallpaper
         val systemUiController = SystemUiController(window, window.decorView)
         setContent {
-            CompositionLocalProvider(LocalWallpaperColorHints provides hintsOfWallpaper.hints, LocalSystemUiController provides systemUiController) {
+            CompositionLocalProvider(
+                LocalWallpaperColorHints provides hintsOfWallpaper.hints, LocalSystemUiController provides systemUiController,
+                LocalHomeKeys provides homeKeys
+            ) {
                 AppSurface { LauncherApp(homeSignal, homeAnimated, screenOffSignal, appsTab) { appsTab = null } }
             }
         }
+    }
+
+    // Launcher.mKeyboardShortcutsDelegate = new KeyboardShortcutsDelegate(this): the home registers what the keys act on in [homeKeys].
+    private val homeKeys = HomeKeys()
+    private val mKeyboardShortcutsDelegate = KeyboardShortcutsDelegate(homeKeys)
+
+    // Logic delegated to KeyboardShortcutsDelegate: "result != null ? result : super.onKeyShortcut(keyCode, event)" (and the same for the two below).
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#onKeyShortcut
+    // not ported: onProvideKeyboardShortcuts (the shortcuts' help list: no Widgets shortcut and no accessibility actions to list)
+    override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
+        val result = mKeyboardShortcutsDelegate.onKeyShortcut(keyCode, event)
+        return result ?: super.onKeyShortcut(keyCode, event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val result = mKeyboardShortcutsDelegate.onKeyDown(keyCode, event)
+        return result ?: super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        val result = mKeyboardShortcutsDelegate.onKeyUp(keyCode, event)
+        return result ?: super.onKeyUp(keyCode, event)
     }
 
     // Launcher.mScreenOnListener = this::onScreenOnChanged, the tracker registered while the activity exists (onCreate to onDestroy).
@@ -204,6 +234,97 @@ class MainActivity : ComponentActivity() {
             homeAnimated = alreadyOnHome
             appsTab = AdapterHolder.WORK
         }
+    }
+}
+
+/**
+ * What the home's keys act on: Launcher's isInState, getStateManager().goToState, getAppsView().isInAllApps, AbstractFloatingView and
+ * showDefaultOptions, given by HomeContent while it is composed ([HomeKeys.target] null before: the keys do nothing, as with the guide on top).
+ */
+class HomeKeyTarget(
+    /** Launcher.isInState(NORMAL): no panel open or opening. */
+    val isInNormal: () -> Boolean,
+    /** getAppsView().isInAllApps(): the Apps panel is open or opening. */
+    val isInAllApps: () -> Boolean,
+    /** isInState(OVERVIEW): the Recents panel is open or opening. */
+    val isInOverview: () -> Boolean,
+    /** getStateManager().goToState(ALL_APPS): false when no panel holds the apps. */
+    val goToAllApps: () -> Boolean,
+    /** getStateManager().goToState(NORMAL, true). */
+    val goToNormal: () -> Unit,
+    /** AbstractFloatingView.getTopOpenView(this).close(true): false when no floating view is open. */
+    val closeTopOpenView: () -> Boolean,
+    /** Launcher.closeOpenViews(). */
+    val closeOpenViews: () -> Unit,
+    /** Launcher.showDefaultOptions(x, y). */
+    val showDefaultOptions: (Float, Float) -> Unit
+)
+
+/** The holder the activity and HomeContent share. */
+class HomeKeys {
+    var target: HomeKeyTarget? = null
+}
+
+/** The activity's [HomeKeys], where HomeContent registers; none in a preview. */
+val LocalHomeKeys = staticCompositionLocalOf<HomeKeys?> { null }
+
+/**
+ * KeyboardShortcutsDelegate: the keys of the home, each returning null when it does not handle the key (the activity then calls super).
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/KeyboardShortcutsDelegate.java#onKeyShortcut
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/KeyboardShortcutsDelegate.java#onKeyDown
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/KeyboardShortcutsDelegate.java#onKeyUp
+ * not ported: onProvideKeyboardShortcuts (see MainActivity.onKeyShortcut), the Ctrl+W case of onKeyShortcut (no widgets), its default case
+ * (getSupportedActions: no BaseAccessibilityDelegate actions with a key code), the Overview split select and modal task branches of onKeyDown
+ * (neither state exists), onKeyUp's mDragController.isDragging and getWorkspace().isSwitchingState (no icon drag, no workspace)
+ */
+class KeyboardShortcutsDelegate(private val keys: HomeKeys) {
+
+    /** Handles combinations of keys like ctrl+s or ctrl+c and runs before onKeyDown. */
+    fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean? {
+        val home = keys.target ?: return null
+        if (event.hasModifiers(KeyEvent.META_CTRL_ON)) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_A -> if (home.isInNormal() && home.goToAllApps()) return true
+            }
+        }
+        return null
+    }
+
+    /** Handles the key down event. */
+    fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean? {
+        val home = keys.target ?: return null
+        // Ignore escape if pressed in conjunction with any modifier keys.
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers()) {
+            if (home.closeTopOpenView()) {
+                // Close each floating view one at a time for each key press.
+                return true
+            } else if (home.isInAllApps()) {
+                // Close all apps if there are no open floating views.
+                home.goToNormal()
+                return true
+            } else if (home.isInOverview()) {
+                // Close Overview and return to home.
+                home.goToNormal()
+                return true
+            }
+        }
+        return null
+    }
+
+    /** Handles the key up event. */
+    fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean? {
+        val home = keys.target ?: return null
+        if (keyCode == KeyEvent.KEYCODE_MENU) {
+            if (home.isInNormal()) {
+                // Close any open floating views.
+                home.closeOpenViews()
+
+                // Setting the touch point to (-1, -1) will show the options popup in the center of the screen.
+                home.showDefaultOptions(-1f, -1f)
+            }
+            return true
+        }
+        return null
     }
 }
 
