@@ -62,6 +62,11 @@ enum class DateMode { HIJRI, GREGORIAN, BOTH }
 /** The three swipes that open a panel: it comes in from the edge the swipe starts at (a swipe left brings it in from the right). */
 enum class Swipe { LEFT, RIGHT, UP }
 
+// The model's two states named as PortraitStatesTouchController names them, getTargetState's NORMAL (the home, here Nothing) and ALL_APPS (Apps).
+// https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/quickstep/src/com/android/launcher3/uioverrides/touchcontrollers/PortraitStatesTouchController.java#getTargetState
+private val NORMAL = PanelKind.NONE
+private val ALL_APPS = PanelKind.APPS
+
 @Serializable
 data class Settings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -137,14 +142,71 @@ data class Settings(
 
     // Kvaesitso's setSwipeLeft, setSwipeRight, setSwipeUp (same file) each write one gesture and leave the others; here, by the user's choice
     // (2026-10-31), a panel sits on one gesture only, so the gesture that had it is left on nothing.
+    /**
+     * What [fromState]'s gesture takes when [kind] is asked: Apps (ALL_APPS) is never turned into Nothing (NORMAL), as the model's all apps is
+     * never removed from the home; the rest is the asked kind.
+     * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/quickstep/src/com/android/launcher3/uioverrides/touchcontrollers/PortraitStatesTouchController.java#getTargetState
+     */
+    fun getTargetState(fromState: PanelKind, kind: PanelKind): PanelKind {
+        if (fromState == ALL_APPS && kind == NORMAL) {
+            return fromState
+        }
+        return kind
+    }
+
+    /**
+     * The list of supported panels of the gesture [launcher]: OptionsPopupView.getOptions always lists all apps, so the gesture holding Apps offers
+     * Apps and Recents, never Nothing; the others offer every panel.
+     * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/views/OptionsPopupView.java#getOptions
+     */
+    fun getOptions(launcher: Swipe): ArrayList<PanelKind> {
+        val options = ArrayList<PanelKind>()
+        options.add(PanelKind.APPS)
+        options.add(PanelKind.RECENTS)
+        if (panelOf(launcher) != PanelKind.APPS) {
+            options.add(PanelKind.NONE)
+        }
+        return options
+    }
+
+    /**
+     * Whether [fromState]'s gesture is free for ALL_APPS: it holds NORMAL, nothing.
+     * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/quickstep/src/com/android/launcher3/uioverrides/touchcontrollers/PortraitStatesTouchController.java#getTargetState
+     */
+    private fun shouldOpenAllApps(fromState: Swipe): Boolean {
+        return panelOf(fromState) == NORMAL
+    }
+
+    /**
+     * ALL_APPS put on a gesture when it has none: the swipe up if it shouldOpenAllApps (the model's own gesture), else the first free one,
+     * [fromState] left out, else the swipe up whatever it holds.
+     * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/quickstep/src/com/android/launcher3/uioverrides/touchcontrollers/PortraitStatesTouchController.java#getTargetState
+     */
+    fun getTargetState(fromState: Swipe?): Settings {
+        if (Swipe.entries.any { panelOf(it) == ALL_APPS }) return this
+        for (isDragTowardPositive in listOf(Swipe.UP, Swipe.LEFT, Swipe.RIGHT)) {
+            if (isDragTowardPositive != fromState && shouldOpenAllApps(isDragTowardPositive)) {
+                return withPanel(isDragTowardPositive, ALL_APPS)
+            }
+        }
+        return withPanel(Swipe.UP, ALL_APPS)
+    }
+
     /** [swipe] opens [kind]. */
     fun withPanel(swipe: Swipe, kind: PanelKind): Settings {
-        fun other(current: PanelKind) = if (kind != PanelKind.NONE && current == kind) PanelKind.NONE else current
-        return when (swipe) {
-            Swipe.LEFT -> copy(swipeLeft = kind, swipeRight = other(swipeRight), swipeUp = other(swipeUp))
-            Swipe.RIGHT -> copy(swipeRight = kind, swipeLeft = other(swipeLeft), swipeUp = other(swipeUp))
-            Swipe.UP -> copy(swipeUp = kind, swipeLeft = other(swipeLeft), swipeRight = other(swipeRight))
+        val fromState = panelOf(swipe)
+        val toState = getTargetState(fromState, kind)
+        fun other(current: PanelKind) = if (toState != NORMAL && current == toState) NORMAL else current
+        val placed = when (swipe) {
+            Swipe.LEFT -> copy(swipeLeft = toState, swipeRight = other(swipeRight), swipeUp = other(swipeUp))
+            Swipe.RIGHT -> copy(swipeRight = toState, swipeLeft = other(swipeLeft), swipeUp = other(swipeUp))
+            Swipe.UP -> copy(swipeUp = toState, swipeLeft = other(swipeLeft), swipeRight = other(swipeRight))
         }
+        if (Swipe.entries.any { placed.panelOf(it) == ALL_APPS }) return placed
+        // ALL_APPS left [swipe] for Recents: it takes the gesture Recents left.
+        val isDragTowardPositive = Swipe.entries.firstOrNull { fromState == ALL_APPS && it != swipe && panelOf(it) == toState }
+        if (isDragTowardPositive != null) return placed.withPanel(isDragTowardPositive, ALL_APPS)
+        return placed.getTargetState(swipe)
     }
 }
 
@@ -181,7 +243,7 @@ class SettingsStore(context: Context) {
     private fun load(): Settings {
         if (!file.exists()) return Settings()
         return runCatching { json.decodeFromString<Settings>(file.readText()) }
-            .getOrDefault(Settings())
+            .getOrDefault(Settings()).getTargetState(null)
     }
 
     // Store's SettingsStore.update, with LauncherPrefs.put's way of writing. MutableStateFlow.update retries on a concurrent change: [transform] is pure.

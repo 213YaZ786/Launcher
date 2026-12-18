@@ -102,6 +102,8 @@ import com.yaz.launcher.di.appModule
 import com.yaz.launcher.feature.hidden.HiddenAppsContent
 import com.yaz.launcher.feature.home.AppMarks
 import com.yaz.launcher.feature.home.Fixtures
+import com.yaz.launcher.feature.home.cutoutInsets
+import androidx.core.view.ViewCompat
 import com.yaz.launcher.feature.home.NoTrustListener
 import com.yaz.launcher.feature.home.HomeActions
 import com.yaz.launcher.feature.home.HomeContent
@@ -674,11 +676,17 @@ class LauncherScreenshotTest {
     }
 
     // One picture, the phone by day, of the header in one state ([qualifiers] and [fontScale] for the narrow phone at 200 %).
-    private fun headerPicture(name: String, qualifiers: String = devices.first().second, fontScale: Float = 1f, body: @Composable () -> Unit) {
+    private fun headerPicture(
+        name: String,
+        qualifiers: String = devices.first().second,
+        fontScale: Float = 1f,
+        interact: () -> Unit = {},
+        body: @Composable () -> Unit
+    ) {
         val savedFontScale = RuntimeEnvironment.getFontScale()
         try {
             RuntimeEnvironment.setFontScale(fontScale)
-            captureForDevice(qualifiers, "src/test/screenshots/$name.png", false, false, false, false, Host.MAIN, {}, body)
+            captureForDevice(qualifiers, "src/test/screenshots/$name.png", false, false, false, false, Host.MAIN, interact, body)
         } finally {
             if (RuntimeEnvironment.getFontScale() != savedFontScale) RuntimeEnvironment.setFontScale(savedFontScale)
         }
@@ -721,6 +729,36 @@ class LauncherScreenshotTest {
     fun headerLow() {
         headerData(level = 12, charging = false)
         headerPicture("header_low_phone_light") { HeaderOverApps() }
+    }
+
+    // A phone with a camera hole at the top, in the middle then in the corner (point 59): the cut-out's insets given to the window as HeaderCutoutTest
+    // gives them, the header drawn under it and nothing of it in its band; each picture by captureForDevice, as captureMultiDevice takes its phone, from
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
+    private fun cutoutGiven(centre: Boolean): () -> Unit = {
+        compose.runOnUiThread { ViewCompat.dispatchApplyWindowInsets(compose.activity.window.decorView, cutoutInsets(centre)) }
+    }
+
+    @Test
+    fun headerCutoutCentre() {
+        headerData(level = 76, charging = true, alarm = true, vibrate = true, counts = true)
+        headerPicture("header_cutout_centre_phone_light", interact = cutoutGiven(centre = true)) { HeaderOverApps() }
+    }
+
+    @Test
+    fun headerCutoutCorner() {
+        headerData(level = 76, charging = true, alarm = true, vibrate = true, counts = true)
+        headerPicture("header_cutout_corner_phone_light", interact = cutoutGiven(centre = false)) { HeaderOverApps() }
+    }
+
+    // Every app hidden (point 58's empty view): "No apps", "Every app is hidden" and the Hidden apps button, the Apps panel through
+    // captureMultiDevice like the other Apps panel pictures, from
+    // https://github.com/android/nowinandroid/blob/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureMultiDevice
+    @Test
+    fun appsPanelAllHidden() = captureMultiDevice("apps_panel_all_hidden") {
+        HomeContent(
+            Fixtures.noRecents.copy(apps = emptyList(), hidden = Fixtures.apps.take(2)),
+            ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT
+        )
     }
 
     // A long date in a narrow row: the narrowest phone at 200 %, charging, with an alarm and the ringer's mode, takes the shorter patterns.

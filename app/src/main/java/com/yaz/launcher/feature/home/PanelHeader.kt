@@ -16,7 +16,7 @@ package com.yaz.launcher.feature.home
 // the date lines open the calendar (BcSmartSpaceUtil.getOpenCalendarIntent). Each is sent as Lawnchair's setOnClickListener does (an Intent through
 // startActivity, a PendingIntent through send with allowBGLaunch's options), inside runCatching. An Intent no activity answers (checked when the header
 // appears) leaves its element without a tap and a ripple; a tap only counts while the header is [shown], with a haptic tick and a 48 dp target.
-// Compared: SystemUI's shade header (clock at the start, battery at the end, https://github.com/LineageOS/android_frameworks_base/blob/lineage-22.2/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt),
+// Compared: SystemUI's shade header (clock at the start, battery at the end, https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.0/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt),
 // iOS (the battery pill with the percent inside, the Lock Screen's glanceables), Pixel Launcher (notification dots with counts); winner per piece:
 // SystemUI's two-ended header, iOS's battery.
 // The battery is drawn with Compose's Canvas (Modifier.drawBehind, https://developer.android.com/develop/ui/compose/graphics/draw/overview) after the look of
@@ -402,9 +402,9 @@ fun PanelHeader(
     // VariableDayDate at the start and the SystemIconContainer at the end, StatusIcons then BatteryIcon. Each row is at least CollapsedHeight
     // (48 dp, large_screen_shade_header_min_height of qs_header.xml's qs_header_constraint, which is Material's least touch target:
     // LocalMinimumInteractiveComponentSize here); the header is padded by qs_panel_padding at its sides (combined_qs_header.xml), PageGutter here.
-    // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeHeader.kt#ExpandedShadeHeader
-    // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/res/xml/qs_header.xml#qs_header_constraint
-    // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/res/layout/combined_qs_header.xml
+    // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeHeader.kt#ExpandedShadeHeader
+    // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/packages/SystemUI/res/xml/qs_header.xml#qs_header_constraint
+    // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/packages/SystemUI/res/layout/combined_qs_header.xml
     // https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/InteractiveComponentSize.kt#minimumInteractiveComponentSize
     // Changes: the clock is drawn at its size (TextAppearance.QS.Status's 14 sp times the scale of 2.57: Material's displaySmall, read from the
     // theme) rather than scaled by a graphicsLayer from the QQS one; the date and the system icons share their row in ExpandedContent (below);
@@ -441,7 +441,9 @@ fun PanelHeader(
             // The clock: one string with its seconds and its period, singleLine as SystemUI's Clock, shrunk down to ReadableMinSize when the row is
             // narrow, as TextAutoSizeBasicTextSample sizes a BasicText; its box keeps the style's whole line height, so a shrunk clock never lowers
             // the row (https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/foundation/foundation/samples/src/main/java/androidx/compose/foundation/samples/TextAutoSizeSample.kt#TextAutoSizeBasicTextSample).
-            val style = MaterialTheme.typography.displaySmall.copy(color = LocalContentColor.current)
+            // Tabular figures, as 23.0's combined_qs_header.xml gives the clock (fontFeatureSettings "tnum"), so the ticking seconds never move the digits:
+            // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/packages/SystemUI/res/layout/combined_qs_header.xml
+            val style = MaterialTheme.typography.displaySmall.copy(color = LocalContentColor.current, fontFeatureSettings = "tnum")
             val lineHeight = with(LocalDensity.current) { style.lineHeight.toDp() }
             // The tap sits on the digits only, not on the empty width after them.
             Box(modifier = Modifier.weight(1f).defaultMinSize(minHeight = lineHeight), contentAlignment = Alignment.CenterStart) {
@@ -634,7 +636,7 @@ private fun BatteryPill(battery: BatteryState, locale: java.util.Locale, modifie
         }
         Box(Modifier.padding(start = 2.dp).size(width = 3.dp, height = 8.dp).background(outline, CircleShape))
         // The estimate takes the room left after the bolt, the body and its nub, on one line, and is placed only when it fits there, as
-        // VariableDayDate places its text (https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/VariableDayDate.kt#VariableDayDate):
+        // VariableDayDate places its text (https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/VariableDayDate.kt#VariableDayDate):
         // at a large font beside the date's shorter text it gives way, the battery and the date stay whole.
         estimateText?.let { mEstimateText ->
             Layout(
@@ -668,10 +670,12 @@ private fun BatteryPill(battery: BatteryState, locale: java.util.Locale, modifie
  * pattern. The choice is maybeChangeFormat's (above), on each text's width on one line (its max intrinsic width, the measure of
  * StaticLayout.getDesiredWidth), and the texts are this header's: [currentTime] in the Gregorian calendar or, [hijri], in Umm al-Qura, the day's
  * [special] name after it in tertiary.
- * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/VariableDayDate.kt#VariableDayDate
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/VariableDayDate.kt#VariableDayDate
  * Changes: its least width (minIntrinsicWidth) is the shorter text on one line and its widest (maxIntrinsicWidth) the longer one, so
  * [ExpandedContent] keeps that room for it and the date never wraps nor disappears (SystemUI places nothing when neither fits); the colour is the
- * content colour (SystemUI's shadeHeaderText is white over its own scrim); the texts come from the patterns, not a view model.
+ * text colour over the panel as 23.0 passes it (textColorPrimary: our readable content colour, below); the texts come from the patterns, which
+ * ShadeHeaderViewModel (23.0) builds as longerDateText and shorterDateText.
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/packages/SystemUI/src/com/android/systemui/shade/ui/viewmodel/ShadeHeaderViewModel.kt#longerDateText
  */
 @Composable
 private fun VariableDayDate(currentTime: Date, locale: Locale, hijri: Boolean, special: String?, modifier: Modifier = Modifier) {
@@ -763,9 +767,9 @@ private fun VariableDayDate(currentTime: Date, locale: Locale, hijri: Boolean, s
  * as VariableDayDate measures its texts: the date's least width is kept first (its shorter texts on one line, its minIntrinsicWidth), the system
  * icons take what they need of the rest, then the date has all that is left, where maybeChangeFormat picks the longer text when it fits. Both
  * centred on the row, which is [minHeight] at least (CollapsedHeight).
- * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeHeader.kt#ExpandedShadeHeader
- * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/res/xml/qs_header.xml#qs_header_constraint
- * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/VariableDayDate.kt#VariableDayDate
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeHeader.kt#ExpandedShadeHeader
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/packages/SystemUI/res/xml/qs_header.xml#qs_header_constraint
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/VariableDayDate.kt#VariableDayDate
  * Changes: the system icons are measured before the date's pattern is chosen (ExpandedShadeHeader caps the date with widthIn(max = 90.dp) and a
  * Spacer of weight 1f instead), so the longer date shows only where the icons leave it room.
  * not ported: ExpandedShadeHeader (its body is PanelHeader's)
@@ -797,11 +801,12 @@ private fun ExpandedContent(minHeight: Dp, date: @Composable () -> Unit, modifie
 }
 
 /**
- * SystemUI's SystemIconContainer: the row of the status icons and the battery, as high as the header's row, its items centred on it.
- * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-22.2/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeHeader.kt#SystemIconContainer
- * Changes: its height is a least one ([minHeight]), and the icons keep their own 48 dp targets, so it takes no vertical padding.
- * not ported: viewModel, isClickable, interactionSource and the hover background (ExpandedShadeHeader passes isClickable = false; each icon here
- * answers its own tap).
+ * SystemUI's SystemIconChip (SystemIconContainer in 22.2): a Row of the status icons and the battery, its items centred, no fixed height.
+ * https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeHeader.kt#SystemIconChip
+ * Changes: ours keeps a 48 dp least height ([minHeight]) because each icon answers its own tap and keeps its own 48 dp target, so it takes no
+ * vertical padding.
+ * not ported: backgroundColor and its chip padding (ExpandedShadeHeader passes none), onClick, interactionSource and the hover background
+ * (ExpandedShadeHeader passes no click; each icon here answers its own tap).
  */
 @Composable
 private fun SystemIconContainer(minHeight: Dp, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {

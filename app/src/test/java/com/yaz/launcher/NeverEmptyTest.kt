@@ -18,7 +18,7 @@ package com.yaz.launcher
 //  7. usage access refused: Recents' title and its Allow button; once granted, the recents
 //  8. Recents empty (nothing used, or every recent hidden or removed): the empty view says why; an app used again brings its cell back
 //  9. the edge tabs off with a panel's gesture on nothing: the wallpaper's menu gives Wallpaper and Settings, and the panels the layout sets;
-//     Apps on no gesture has no door but Settings (not fixed: no source, see the report)
+//     Apps always keeps a gesture (point 60, PanelGestureTest), so the wallpaper's menu always lists Apps
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent

@@ -618,9 +618,9 @@ fun SettingsContent(
         OpenDialog.SHAPE -> ShapeDialog(shape, settings.iconShape, onIconShape, close)
         OpenDialog.OPACITY -> PercentDialog(opacity, settings.panelOpacity, onPanelOpacity, close)
         OpenDialog.EDGE_TABS -> PercentDialog(tabs, settings.edgeTabs, onEdgeTabs, close)
-        OpenDialog.SWIPE_LEFT -> PanelDialog(swipeLeft, settings.panelOf(Swipe.LEFT), { onPanel(Swipe.LEFT, it) }, close)
-        OpenDialog.SWIPE_RIGHT -> PanelDialog(swipeRight, settings.panelOf(Swipe.RIGHT), { onPanel(Swipe.RIGHT, it) }, close)
-        OpenDialog.SWIPE_UP -> PanelDialog(swipeUp, settings.panelOf(Swipe.UP), { onPanel(Swipe.UP, it) }, close)
+        OpenDialog.SWIPE_LEFT -> PanelDialog(swipeLeft, settings.getOptions(Swipe.LEFT), settings.panelOf(Swipe.LEFT), { onPanel(Swipe.LEFT, it) }, close)
+        OpenDialog.SWIPE_RIGHT -> PanelDialog(swipeRight, settings.getOptions(Swipe.RIGHT), settings.panelOf(Swipe.RIGHT), { onPanel(Swipe.RIGHT, it) }, close)
+        OpenDialog.SWIPE_UP -> PanelDialog(swipeUp, settings.getOptions(Swipe.UP), settings.panelOf(Swipe.UP), { onPanel(Swipe.UP, it) }, close)
         OpenDialog.SWIPE_DOWN -> ChoiceDialog(
             title = swipeDown,
             options = SwipeDown.entries.map { it to swipeDownLabel(it) },
@@ -666,10 +666,10 @@ private fun updatesLabel(mode: UpdateMode): String = stringResource(
 // The panel a swipe opens: Apps, Recents or Nothing, in the suite's ChoiceDialog like the theme dialog above. The list of actions per gesture is
 // Kvaesitso's (idea only, GPL-3.0, https://github.com/MM2-0/Kvaesitso/blob/main/app/ui/src/main/java/de/mm20/launcher2/ui/settings/gestures/GestureSettingsScreen.kt).
 @Composable
-private fun PanelDialog(title: String, chosen: PanelKind, onPick: (PanelKind) -> Unit, onDismiss: () -> Unit) {
+private fun PanelDialog(title: String, offered: List<PanelKind>, chosen: PanelKind, onPick: (PanelKind) -> Unit, onDismiss: () -> Unit) {
     ChoiceDialog(
         title = title,
-        options = PanelKind.entries.map { it to panelLabel(it) },
+        options = offered.map { it to panelLabel(it) },
         selected = chosen,
         onPick = onPick,
         onDismiss = onDismiss
