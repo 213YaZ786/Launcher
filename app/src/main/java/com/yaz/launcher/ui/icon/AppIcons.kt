@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
  * filled style, 24dp grid, Apache License 2.0
  * (https://github.com/google/material-design-icons).
  * Ported from Store (YAZ/Store at HEAD, ui/icon/AppIcons.kt), only the icons the shared panes kit (SearchPill) uses.
+ * History: https://raw.githubusercontent.com/google/material-design-icons/master/src/action/history/materialicons/24px.svg (Apache-2.0).
  */
 object AppIcons {
 
@@ -25,6 +26,12 @@ object AppIcons {
 
     /** The apps panel's tab, and the guide's home step. */
     val Apps: ImageVector by lazy { build("Apps", "M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z") }
+
+    /**
+     * The Recents panel's entry in the wallpaper's menu: Material Icons' filled "history"
+     * (https://raw.githubusercontent.com/google/material-design-icons/master/src/action/history/materialicons/24px.svg, Apache-2.0).
+     */
+    val History: ImageVector by lazy { build("History", "M13 3c-4.97 0-9 4.03-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42C8.27 19.99 10.51 21 13 21c4.97 0 9-4.03 9-9s-4.03-9-9-9zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z") }
 
     /** A step done. */
     val CheckCircle: ImageVector by lazy { build("CheckCircle", "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM9.29 16.29 5.7 12.7c-.39-.39-.39-1.02 0-1.41.39-.39 1.02-.39 1.41 0L10 14.17l6.88-6.88c.39-.39 1.02-.39 1.41 0 .39.39.39 1.02 0 1.41l-7.59 7.59c-.38.39-1.02.39-1.41 0z") }

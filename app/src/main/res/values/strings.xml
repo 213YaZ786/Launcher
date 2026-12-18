@@ -43,6 +43,11 @@
     <!-- Trebuchet's strings of the same names: a launch that fails, a disabled app, the label TalkBack reads for it -->
     <string name="activity_not_found">App isn\'t installed.</string>
     <string name="activity_not_available">App isn\'t available</string>
+    <!-- LineageOS Launcher3 lineage-23.0, res/values/strings.xml: the words of a refusal (the home role, a shortcut, the wallpaper picker) -->
+    <string name="safemode_shortcut_error">Downloaded app disabled in Safe mode</string>
+    <string name="shortcut_not_available">Shortcut isn\'t available</string>
+    <string name="set_default_home_app">Set %1$s as default home app in Settings</string>
+    <string name="msg_disabled_by_admin">Disabled by your admin</string>
     <string name="disabled_app_label">Disabled %1$s</string>
     <string name="notification_dots_service_title">Notification dots</string>
 

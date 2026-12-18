@@ -100,6 +100,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -173,6 +177,45 @@ object AdapterHolder {
     const val WORK = 1
 }
 
+// Launcher.startActivitySafely: "if (!hasBeenResumed())" the start is deferred, "Workaround an issue where the WM launch animation is clobbered when
+// finishing the recents animation into launcher. Defer launching the activity until Launcher is next resumed": addEventCallback(EVENT_RESUMED, ...)
+// runs it once at the next onResume (BaseActivity: mEventCallbacks[EVENT_RESUMED].executeAllAndClear()). The lifecycle's RESUMED state is
+// ACTIVITY_STATE_RESUMED, ON_RESUME is onResume.
+// https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#startActivitySafely
+// not ported: the RunnableList result (onEndCallback: nothing here waits for the launch animation's end), BubbleTextView.setStayPressed (the cells
+// keep no press state after a start), mOnDeferredActivityLaunchCallback (Quickstep's recents animation hook: none here), the super call's
+// ActivityContext.startActivitySafely (AppActions.startActivitySafely, run by each start given)
+internal class DeferredStarts(private val lifecycle: Lifecycle) : LifecycleEventObserver {
+
+    // mEventCallbacks[EVENT_RESUMED]
+    private val mEventCallbacks = mutableListOf<() -> Unit>()
+
+    /** BaseActivity.hasBeenResumed. */
+    fun hasBeenResumed(): Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
+    /** Launcher.startActivitySafely: [start] runs now, or once at the next resume when the home has not been resumed. */
+    fun startActivitySafely(start: () -> Unit) {
+        if (!hasBeenResumed()) {
+            addEventCallback(start)
+            return
+        }
+        start()
+    }
+
+    private fun addEventCallback(callback: () -> Unit) {
+        mEventCallbacks.add(callback)
+    }
+
+    // BaseActivity.onResume: mEventCallbacks[EVENT_RESUMED].executeAllAndClear()
+    override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {
+        if (event == Lifecycle.Event.ON_RESUME) {
+            val callbacks = mEventCallbacks.toList()
+            mEventCallbacks.clear()
+            callbacks.forEach { it() }
+        }
+    }
+}
+
 /**
  * The home screen with its model: the guide first, then the wallpaper and the panels. Settings and an app's Activities open in SettingsActivity.
  * [appsTab] is an intent's ask for the Apps panel on a tab (Launcher.showAllAppsFromIntent), null when none, answered once by [onAppsTabShown].
@@ -203,12 +246,27 @@ fun HomeScreen(
         if (appsTab != null) LaunchedEffect(appsTab) { onAppsTabShown() }
         return
     }
-    val actions = remember(model, store, context) {
+    // Launcher.startActivitySafely: every start of an activity goes through it, and while the activity has not been resumed (hasBeenResumed) waits for
+    // addEventCallback(EVENT_RESUMED, ...): DeferredStarts, whose callbacks the lifecycle's ON_RESUME runs.
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#startActivitySafely
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val starts = remember(lifecycleOwner) { DeferredStarts(lifecycleOwner.lifecycle) }
+    DisposableEffect(starts) {
+        lifecycleOwner.lifecycle.addObserver(starts)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(starts) }
+    }
+    val actions = remember(model, store, context, starts) {
         HomeActions(
-            launch = { entry -> onClickAppShortcut(null, entry, context, haptics) },
-            launchFrom = { entry, source -> onClickAppShortcut(source, entry, context, haptics) },
-            appInfo = { entry, source -> if (!AppActions.appInfo(context, ComponentName(entry.packageName, entry.className), entry.user, source)) haptics.reject() },
-            uninstall = { entry -> if (!AppActions.uninstall(context, ComponentName(entry.packageName, entry.className), entry.user)) haptics.reject() },
+            // startActivitySafely of Launcher: the start waits for the resume when the home has not been resumed.
+            launch = { entry -> starts.startActivitySafely { onClickAppShortcut(null, entry, context, haptics) } },
+            launchFrom = { entry, source -> starts.startActivitySafely { onClickAppShortcut(source, entry, context, haptics) } },
+            appInfo = { entry, source ->
+                starts.startActivitySafely { if (!AppActions.appInfo(context, ComponentName(entry.packageName, entry.className), entry.user, source)) haptics.reject() }
+            },
+            // The toast activity_not_found of ActivityContext.startActivitySafely is AppActions.uninstall's, the reject haptic is beside it.
+            uninstall = { entry ->
+                starts.startActivitySafely { if (!AppActions.uninstall(context, ComponentName(entry.packageName, entry.className), entry.user)) haptics.reject() }
+            },
             getButtonType = { entry -> withContext(Dispatchers.IO) { AppActions.getButtonType(context, entry) } },
             // The menu's frame asks on the main thread, as SecondaryDropTarget.setupItemInfo and SystemShortcut.UNINSTALL_APP do.
             setupItemInfo = { entry -> AppActions.getButtonType(context, entry) },
@@ -223,11 +281,31 @@ fun HomeScreen(
                     }
                 }
             },
-            startShortcut = { shortcut, source -> if (!AppShortcuts.start(context, shortcut, source)) haptics.reject() },
+            // ItemClickHandler.onClickAppShortcut's disabled toasts, then the start (AppShortcuts.onClickAppShortcut), through startActivitySafely.
+            // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/touch/ItemClickHandler.java#L354-L376
+            startShortcut = { shortcut, source ->
+                starts.startActivitySafely { if (!AppShortcuts.onClickAppShortcut(context, shortcut, source)) haptics.reject() }
+            },
             removeFromRecents = { entry -> model.removeFromRecents(entry.packageName) },
-            openStore = { if (!StoreMarks.open(context)) haptics.reject() },
+            // ActivityContext.startActivitySafely's toast activity_not_found when Store cannot start, the reject haptic beside it.
+            // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/views/ActivityContext.java#L455-L460
+            openStore = {
+                starts.startActivitySafely {
+                    if (!StoreMarks.open(context)) {
+                        Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show()
+                        haptics.reject()
+                    }
+                }
+            },
             // The installer's page of the app, Store's root when it has none.
-            openAppMarket = { entry -> if (!AppActions.updateInStore(context, entry.packageName, entry.user) { StoreMarks.open(context) }) haptics.reject() },
+            openAppMarket = { entry ->
+                starts.startActivitySafely {
+                    if (!AppActions.updateInStore(context, entry.packageName, entry.user) { StoreMarks.open(context) }) {
+                        Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show()
+                        haptics.reject()
+                    }
+                }
+            },
             allowUsage = {
                 // The app's own page of Android's usage access (Android 10 and later), else the list.
                 val own = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:" + context.packageName))
@@ -236,8 +314,9 @@ fun HomeScreen(
                 }
             },
             openSettings = { startSettings(context) },
-            // Trebuchet's OptionsPopupView.startWallpaperPicker: not started when the user may not set a wallpaper (a reject haptic stands for its toast).
-            openWallpaper = { if (!AppActions.openWallpaper(context)) haptics.reject() },
+            // Trebuchet's OptionsPopupView.startWallpaperPicker: not started when the user may not set a wallpaper, its toast msg_disabled_by_admin
+            // (AppActions.openWallpaper shows it, and activity_not_found when the start fails), the reject haptic beside it.
+            openWallpaper = { starts.startActivitySafely { if (!AppActions.openWallpaper(context)) haptics.reject() } },
             // Trebuchet's WorkProfileManager.setWorkProfileEnabled and UserProfileManager.setQuietModeSafely: the tile goes to STATE_TRANSITION, then
             // quiet mode is asked; only the default home app may pause or lock a profile (a SecurityException asks for the home role, from the activity).
             setQuiet = { profile, quiet ->
@@ -247,8 +326,14 @@ fun HomeScreen(
                 }
             },
             // PrivateSpaceSettingsButton.onClick and the Install apps button: an intent sender started from the activity.
-            openPrivateSpaceSettings = { if (!AppActions.onClickPrivateSpaceSettings(context.findActivity() ?: context)) haptics.reject() },
-            installToPrivateSpace = { profile -> if (!AppActions.onClickPrivateSpaceInstall(context.findActivity() ?: context, profile.user)) haptics.reject() },
+            // Through startActivitySafely in the model: a start that fails shows its toast activity_not_found (AppActions', the reject haptic beside it).
+            openPrivateSpaceSettings = {
+                starts.startActivitySafely { if (!AppActions.onClickPrivateSpaceSettings(context.findActivity() ?: context)) haptics.reject() }
+            },
+            // The Install apps button, the same way: AppActions' toast activity_not_found, the reject haptic beside it.
+            installToPrivateSpace = { profile ->
+                starts.startActivitySafely { if (!AppActions.onClickPrivateSpaceInstall(context.findActivity() ?: context, profile.user)) haptics.reject() }
+            },
             refresh = model::refresh,
             hide = { entry -> model.hide(entry.packageName) },
             // A page of Settings opened at once, as SettingsActivity.onPreferenceStartScreen puts the page as the args' root and starts
@@ -262,13 +347,16 @@ fun HomeScreen(
             // A pinned activity that cannot start says so as startActivitySafely does ("Toast.makeText(context, R.string.activity_not_found, ...)",
             // https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/views/ActivityContext.java#L456-L461).
             launchPinned = { pin, source ->
-                if (!AppActivities.launch(context, ComponentName(pin.packageName, pin.className), source)) {
-                    Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show()
-                    haptics.reject()
+                starts.startActivitySafely {
+                    if (!AppActivities.launch(context, ComponentName(pin.packageName, pin.className), source)) {
+                        Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show()
+                        haptics.reject()
+                    }
                 }
             },
             unpin = { pin -> store.update { it.copy(pinned = it.pinned - pin) } },
-            openPackage = { packageName -> if (!launchPackage(context, packageName)) haptics.reject() },
+            // The header's taps (the clock, the battery) start SystemUI's own intents: no toast of the model's there, the reject haptic only.
+            openPackage = { packageName -> starts.startActivitySafely { if (!launchPackage(context, packageName)) haptics.reject() } },
             openNotifications = { if (!expandNotificationShade(context)) haptics.reject() }
         )
     }
@@ -510,17 +598,12 @@ fun HomeContent(
         }
     }
 
-    // The panels shut when an app starts, App info opens or a shortcut starts.
+    // A start leaves the panel as it is: ActivityContext.startActivitySafely never changes the state, so All apps stays open under the app and
+    // is found again on the return; Home (homeSignal, Launcher.onNewIntent), Back and the scrim close it, and a failed start keeps it with its
+    // Toast. Only the header's taps (SystemUI's shade, whose starts collapse it) shut the panel.
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/views/ActivityContext.java#L418-L467
     val panelActions = remember(actions) {
         actions.copy(
-            launch = { actions.launch(it); close() },
-            launchFrom = { entry, source -> actions.launchFrom(entry, source); close() },
-            appInfo = { entry, source -> actions.appInfo(entry, source); close() },
-            startShortcut = { shortcut, source -> actions.startShortcut(shortcut, source); close() },
-            openStore = { actions.openStore(); close() },
-            openAppMarket = { actions.openAppMarket(it); close() },
-            openActivities = { actions.openActivities(it); close() },
-            launchPinned = { pin, source -> actions.launchPinned(pin, source); close() },
             openPackage = { actions.openPackage(it); close() }
         )
     }
@@ -603,26 +686,38 @@ fun HomeContent(
     }
     val noOpenView = getTopOpenView(dragLayer) == null
     SideEffect { updateDisallowBack(rootViewOfHome, isNormal = !anyOpen, noOpenView = noOpenView) }
-    val wallpaperItems = listOf(
-        PillItem(SettingsIcons.Palette, stringResource(R.string.menu_wallpaper), PillMotion.BOUNCE) { actions.openWallpaper() },
-        PillItem(AppIcons.Settings, stringResource(R.string.menu_settings), PillMotion.WIGGLE) { actions.openSettings() }
-    )
     val homeOptions = stringResource(R.string.home_options)
     // createAccessibilityNodeInfo's "Apps list" (R.string.all_apps_button_label) and its goToState: one per panel the layout has, the open
     // state the tabs animate to (the bottom one has no tab, the swipe up is its door).
     val appsListLabel = stringResource(R.string.all_apps_button_label)
     val recentsLabel = stringResource(R.string.entry_recents)
+    val goToState: (Panel) -> Unit = { edge ->
+        when (edge) {
+            Panel.LEFT -> scope.launch { side.animateTo(Side.LEFT, spring) }
+            Panel.RIGHT -> scope.launch { side.animateTo(Side.RIGHT, spring) }
+            else -> scope.launch { sheet.animateTo(Sheet.OPEN, spring) }
+        }
+    }
     val allApps = listOf(Panel.RIGHT, Panel.LEFT, Panel.BOTTOM).filter { layout.at(it) != PanelKind.NONE }.map { edge ->
         val label = if (layout.at(edge) == PanelKind.APPS) appsListLabel else recentsLabel
-        val goToState: () -> Unit = {
-            when (edge) {
-                Panel.LEFT -> scope.launch { side.animateTo(Side.LEFT, spring) }
-                Panel.RIGHT -> scope.launch { side.animateTo(Side.RIGHT, spring) }
-                else -> scope.launch { sheet.animateTo(Sheet.OPEN, spring) }
-            }
-        }
-        label to goToState
+        label to { goToState(edge) }
     }
+    // OptionsPopupView.getOptions: Wallpaper (startWallpaperPicker), then All apps (enterAllApps), then Settings (startSettings). Ours lists each
+    // panel the layout sets after Wallpaper, Apps then Recents (their names are the edge tabs'), enterAllApps opening the panel as its tab's tap does
+    // (the edge that holds it, the right one first as showAllAppsFromIntent looks); Settings last.
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/views/OptionsPopupView.java#getOptions
+    // not ported: onWidgetsClicked and R.string.widget_button_text (WIDGETS_ENABLED is off: no widgets here), enterHomeGardening and
+    // R.string.edit_home_screen (MULTI_SELECT_EDIT_MODE: no workspace to edit), the eventId of each OptionItem (no stats)
+    val menuApps = stringResource(R.string.entry_apps)
+    val options = ArrayList<PillItem>()
+    options.add(PillItem(SettingsIcons.Palette, stringResource(R.string.menu_wallpaper), PillMotion.BOUNCE) { actions.openWallpaper() })
+    for (kind in listOf(PanelKind.APPS, PanelKind.RECENTS)) {
+        val edge = listOf(Panel.RIGHT, Panel.LEFT, Panel.BOTTOM).firstOrNull { layout.at(it) == kind } ?: continue
+        val enterAllApps = { goToState(edge) }
+        options.add(PillItem(if (kind == PanelKind.APPS) AppIcons.Apps else AppIcons.History, if (kind == PanelKind.APPS) menuApps else recentsLabel, PillMotion.BOUNCE, action = enterAllApps))
+    }
+    options.add(PillItem(AppIcons.Settings, stringResource(R.string.menu_settings), PillMotion.WIGGLE) { actions.openSettings() })
+    val wallpaperItems: List<PillItem> = options
     val rootView = LocalView.current
     // The swipe down for the shade, null when off; the edge tabs' windows read it too (they are windows of their own).
     val shadeSwipe: (() -> Unit)? = if (swipeDown == SwipeDown.NOTIFICATIONS) actions.openNotifications else null

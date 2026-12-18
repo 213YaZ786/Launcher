@@ -3,10 +3,12 @@ package com.yaz.launcher.data.apps
 import android.content.ComponentName
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
 import android.os.Bundle
 import android.os.UserHandle
+import android.os.UserManager
 import android.widget.Toast
 import com.yaz.launcher.R
 
@@ -99,6 +101,56 @@ object AppShortcuts {
         return filtered
     }
 
+    // ItemInfoWithIcon's FLAG_DISABLED_SAFEMODE, FLAG_DISABLED_BY_PUBLISHER and FLAG_DISABLED_LOCKED_USER: why a shortcut is disabled now.
+    const val FLAG_DISABLED_SAFEMODE = 1 shl 0
+    const val FLAG_DISABLED_BY_PUBLISHER = 1 shl 4
+    const val FLAG_DISABLED_LOCKED_USER = 1 shl 5
+
+    /** WorkspaceItemInfo.updateFromDeepShortcutInfo's flags of a shortcut: its publisher disabled it, its user is locked, or safe mode runs. */
+    fun runtimeStatusFlags(context: Context, shortcut: ShortcutInfo): Int {
+        var flags = 0
+        if (!shortcut.isEnabled) flags = flags or FLAG_DISABLED_BY_PUBLISHER
+        if (!context.getSystemService(UserManager::class.java).isUserUnlocked(shortcut.userHandle)) flags = flags or FLAG_DISABLED_LOCKED_USER
+        // Safe mode disables the downloaded apps only (ApplicationInfoWrapper.isSystem).
+        val system = runCatching { (context.packageManager.getApplicationInfo(shortcut.`package`, 0).flags and ApplicationInfo.FLAG_SYSTEM) != 0 }.getOrDefault(false)
+        if (context.packageManager.isSafeMode && !system) flags = flags or FLAG_DISABLED_SAFEMODE
+        return flags
+    }
+
+    // ItemClickHandler.onClickAppShortcut: "if (shortcut.isDisabled() && handleDisabledItemClicked(shortcut, launcher)) return", then the start. The
+    // disabled branch of handleDisabledItemClicked, for a shortcut: "Use a message specific to this shortcut, if it has one" (its disabledMessage),
+    // else "a generic error message", activity_not_available, safemode_shortcut_error in safe mode, shortcut_not_available when its publisher or
+    // a locked user disabled it; every one a Toast, LENGTH_SHORT. Answers whether the shortcut started; false after a toast too.
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/touch/ItemClickHandler.java#onClickAppShortcut
+    // not ported: the abandoned promise check (onClickPendingAppItem: no promise icons here), maybeCreateAlertDialogForShortcut (the update dialog of
+    // DISABLED_REASON_VERSION_LOWER: no such dialog here), TestLogging.recordEvent (Launcher3's test protocol)
+    fun onClickAppShortcut(context: Context, shortcut: ShortcutInfo, source: LaunchSource?): Boolean {
+        val flags = runtimeStatusFlags(context, shortcut)
+        if (flags != 0 && handleDisabledItemClicked(flags, shortcut.disabledMessage, context)) {
+            return false
+        }
+        // Start activities
+        return start(context, shortcut, source)
+    }
+
+    // ItemClickHandler.handleDisabledItemClicked, the shortcut's messages.
+    internal fun handleDisabledItemClicked(runtimeStatusFlags: Int, disabledMessage: CharSequence?, context: Context): Boolean {
+        if (!disabledMessage.isNullOrEmpty()) {
+            // Use a message specific to this shortcut, if it has one.
+            Toast.makeText(context, disabledMessage, Toast.LENGTH_SHORT).show()
+            return true
+        }
+        // Otherwise just use a generic error message.
+        var error = R.string.activity_not_available
+        if ((runtimeStatusFlags and FLAG_DISABLED_SAFEMODE) != 0) {
+            error = R.string.safemode_shortcut_error
+        } else if ((runtimeStatusFlags and FLAG_DISABLED_BY_PUBLISHER) != 0 || (runtimeStatusFlags and FLAG_DISABLED_LOCKED_USER) != 0) {
+            error = R.string.shortcut_not_available
+        }
+        Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+        return true
+    }
+
     // ActivityContext.startActivitySafely, the shortcut branch: the options of the touched view (getActivityLaunchOptions) and
     // "intent.setSourceBounds(Utilities.getViewBounds(v))" (the cell [source] on the screen), then
     // "startShortcut(packageName, id, intent.getSourceBounds(), optsBundle, user)"; "catch (NullPointerException | ActivityNotFoundException | SecurityException e)"
@@ -109,7 +161,11 @@ object AppShortcuts {
     // callback are not ported.
     // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/views/ActivityContext.java#startActivitySafely)
     fun start(context: Context, shortcut: ShortcutInfo, source: LaunchSource?): Boolean {
-        if (!hasHostPermission(context)) return false
+        if (!hasHostPermission(context)) {
+            // startShortcut would throw a SecurityException for an app that is not the shortcut host: its toast.
+            Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show()
+            return false
+        }
         val options = source?.let { AppActions.getActivityLaunchOptions(it.view, it) }
         val optsBundle: Bundle? = options?.toBundle()
         val sourceBounds = source?.cell

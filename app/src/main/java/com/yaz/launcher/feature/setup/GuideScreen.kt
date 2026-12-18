@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.yaz.launcher.R
+import com.yaz.launcher.data.apps.AppActions
 import com.yaz.launcher.data.apps.DefaultHome
 import com.yaz.launcher.data.apps.Usage
 import com.yaz.launcher.data.notify.NotificationDots
@@ -88,7 +89,12 @@ fun rememberSetupTiles(): List<SetupTile> {
     val isHome = remember(checks) { DefaultHome.held(context) }
     val hasUsage = remember(checks) { Usage.granted(context) }
     val hasDots = remember(checks) { NotificationDots.accessGranted(context) }
-    val requestHome = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { checks++ }
+    // Launcher.onActivityResult's REQUEST_HOME_ROLE: a result other than OK shows the toast set_default_home_app (AppActions.onActivityResult).
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#onActivityResult
+    val requestHome = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        AppActions.onActivityResult(context, AppActions.REQUEST_HOME_ROLE, result.resultCode)
+        checks++
+    }
 
     return guideTiles(
         home = isHome,

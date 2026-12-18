@@ -1,7 +1,11 @@
 package com.yaz.launcher.data.apps
 
+import android.app.Activity
 import android.app.ActivityOptions
 import android.app.WallpaperManager
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -219,12 +223,17 @@ object AppActions {
      * (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/SecondaryDropTarget.java
      * and res/values/config.xml). Needs REQUEST_DELETE_PACKAGES, which the manifest holds.
      */
-    fun uninstall(context: Context, component: ComponentName, user: UserHandle): Boolean = guarded {
-        val intent = Intent(Intent.ACTION_DELETE)
-            .setData(Uri.fromParts("package", component.packageName, component.className))
-            .putExtra(Intent.EXTRA_USER, user)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
-        context.startActivity(intent)
+    fun uninstall(context: Context, component: ComponentName, user: UserHandle): Boolean {
+        val started = guarded {
+            val intent = Intent(Intent.ACTION_DELETE)
+                .setData(Uri.fromParts("package", component.packageName, component.className))
+                .putExtra(Intent.EXTRA_USER, user)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+            context.startActivity(intent)
+        }
+        // ActivityContext.startActivitySafely: a start that fails shows "Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT)".
+        if (!started) Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show()
+        return started
     }
 
     /**
@@ -247,17 +256,51 @@ object AppActions {
         false
     }
 
+    /** LauncherConstants.ActivityCodes.REQUEST_HOME_ROLE, the code of the home role's request. */
+    const val REQUEST_HOME_ROLE = 1010
+
+    private var homeRoleRequests = 0
+
+    // Launcher.onActivityResult hands the result to handleActivityResult, whose REQUEST_HOME_ROLE branch is "if (resultCode != RESULT_OK)" the toast
+    // set_default_home_app with the app's name, LENGTH_LONG; the request's other results end there.
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#L1026-L1030
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#L900-L923
+    // not ported: handleActivityResult (its REQUEST_HOME_ROLE branch is onActivityResult here; its mPendingActivityResult waits for the workspace to
+    // load, and the widget, shortcut and pending drop requests after it, none here)
+    // not ported: send (a name of the pending request's path, none here)
+    fun onActivityResult(context: Context, requestCode: Int, resultCode: Int) {
+        if (requestCode == REQUEST_HOME_ROLE) {
+            if (resultCode != Activity.RESULT_OK) {
+                Toast.makeText(context, context.getString(R.string.set_default_home_app, context.getString(R.string.app_name)), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     /**
      * Starts the consent screen that makes this launcher the home app: when the role is available and not held, RoleManager.createRequestRoleIntent
      * (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/quickstep/src/com/android/launcher3/uioverrides/SystemApiWrapper.kt#assignDefaultHomeRole).
-     * Trebuchet starts it through its ProxyActivityStarter and shows the toast set_default_home_app when the user refuses: both left out here,
-     * [context] is the activity and starts it itself.
+     * Started for a result from the activity (its ActivityResultRegistry, on the main thread), the result going to [onActivityResult] with
+     * REQUEST_HOME_ROLE, as Launcher.startActivityForResult does; a refusal shows the toast. A [context] that is no activity starts it with no result.
+     * Trebuchet's ProxyActivityStarter and its PendingIntent's toast are left out.
      */
     fun assignDefaultHomeRole(context: Context) {
         val roleManager = context.getSystemService(RoleManager::class.java)
         if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_HOME) && !roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
             val roleRequestIntent = roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME)
-            runCatching { context.startActivity(roleRequestIntent) }
+            val activity = context as? ComponentActivity
+            if (activity == null) {
+                runCatching { context.startActivity(roleRequestIntent) }
+                return
+            }
+            activity.runOnUiThread {
+                val key = "home_role_" + homeRoleRequests++
+                var launcher: ActivityResultLauncher<Intent>? = null
+                launcher = activity.activityResultRegistry.register(key, ActivityResultContracts.StartActivityForResult()) { result ->
+                    launcher?.unregister()
+                    onActivityResult(activity, REQUEST_HOME_ROLE, result.resultCode)
+                }
+                runCatching { launcher.launch(roleRequestIntent) }.onFailure { launcher.unregister() }
+            }
         }
     }
 
@@ -291,8 +334,11 @@ object AppActions {
      * Answers whether Android accepted; false too when there is no settings intent.
      */
     fun onClickPrivateSpaceSettings(context: Context): Boolean {
-        val sender = getPrivateSpaceSettingsIntent(context) ?: return false
-        return startIntentSender(context, sender)
+        val sender = getPrivateSpaceSettingsIntent(context)
+        val started = sender != null && startIntentSender(context, sender)
+        // startActivitySafely's toast of a start that fails (ActivityContext.startActivitySafely).
+        if (!started) Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show()
+        return started
     }
 
     /**
@@ -301,8 +347,11 @@ object AppActions {
      * https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/allapps/PrivateProfileManager.java#addPrivateSpaceInstallAppButton).
      */
     fun onClickPrivateSpaceInstall(context: Context, user: UserHandle): Boolean {
-        val sender = getAppMarketActivityIntent(context, context.packageName, user) ?: return false
-        return startIntentSender(context, sender)
+        val sender = getAppMarketActivityIntent(context, context.packageName, user)
+        val started = sender != null && startIntentSender(context, sender)
+        // startActivitySafely's toast of a start that fails (ActivityContext.startActivitySafely).
+        if (!started) Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show()
+        return started
     }
 
     // SystemShortcut.UNINSTALL_APP, SystemShortcut.AppMarketActivityIntent and SystemApiWrapper.getAppMarketActivityIntent, below.
@@ -386,11 +435,16 @@ object AppActions {
      * Trebuchet gives the picker, started safely, and not started at all when the user may not set a wallpaper
      * (WallpaperManager.isSetWallpaperAllowed). OptionsPopupView.startWallpaperPicker and its getOptions check
      * (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/views/OptionsPopupView.java).
-     * Answers whether Android accepted.
+     * Answers whether Android accepted. A refusal says so as startWallpaperPicker does: "if (!Utilities.isWallpaperAllowed(launcher))" the toast
+     * msg_disabled_by_admin, LENGTH_SHORT, and nothing starts; a start that fails shows ActivityContext.startActivitySafely's activity_not_found.
+     * not ported: StringCache.disabledByAdminMessage (a message the model's cloud sets: none here)
      */
     fun openWallpaper(context: Context): Boolean {
-        if (!context.getSystemService(WallpaperManager::class.java).isSetWallpaperAllowed) return false
-        return guarded {
+        if (!context.getSystemService(WallpaperManager::class.java).isSetWallpaperAllowed) {
+            Toast.makeText(context, R.string.msg_disabled_by_admin, Toast.LENGTH_SHORT).show()
+            return false
+        }
+        val started = guarded {
             val intent = Intent(Intent.ACTION_SET_WALLPAPER)
                 .putExtra("com.android.wallpaper.LAUNCH_SOURCE", "app_launched_launcher")
                 .putExtra("com.android.launcher3.WALLPAPER_FLAVOR", "focus_wallpaper")
@@ -406,6 +460,8 @@ object AppActions {
             if (picker != null) intent.setPackage(picker)
             context.startActivity(intent)
         }
+        if (!started) Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show()
+        return started
     }
 
     private inline fun guarded(action: () -> Unit): Boolean = try {
