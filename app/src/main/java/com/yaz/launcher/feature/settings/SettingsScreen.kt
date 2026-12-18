@@ -20,6 +20,11 @@ package com.yaz.launcher.feature.settings
 // Compared: Pixel Launcher, iOS, Kvaesitso (Settings > Gestures), Niagara; winner for the layout: Kvaesitso's one row per swipe.
 // Launcher's own settings are read and written through SettingsStore, with Koin's koinInject as Store's screen does; a slider changes the setting as
 // it moves, so the panels and the tabs show it at once.
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings as AndroidSettings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -51,6 +56,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -69,12 +75,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.yaz.launcher.BuildConfig
 import com.yaz.launcher.R
 import com.yaz.launcher.core.update.StoreLink
 import com.yaz.launcher.core.update.UpdateMode
 import com.yaz.launcher.core.update.Updates
 import com.yaz.launcher.data.apps.LauncherModel
+import com.yaz.launcher.data.notify.NotificationDots
 import com.yaz.launcher.data.settings.DateMode
 import com.yaz.launcher.data.settings.IconShape
 import com.yaz.launcher.data.settings.PanelKind
@@ -152,6 +160,78 @@ private fun appearanceTiles(settings: Settings, onPureBlack: (Boolean) -> Unit, 
     )
 }
 
+/** The model's three states of the Notification dots setting: the summaries "On" and "Off", and the missing access. */
+enum class DotsSummary { ON, OFF, ACCESS_NEEDED }
+
+/** Hidden field Settings.Secure.ENABLED_NOTIFICATION_LISTENERS (the model's NOTIFICATION_ENABLED_LISTENERS). */
+private const val NOTIFICATION_ENABLED_LISTENERS = "enabled_notification_listeners"
+private const val EXTRA_SHOW_FRAGMENT_ARGS = ":settings:show_fragment_args"
+private const val EXTRA_FRAGMENT_HIGHLIGHT_KEY = ":settings:fragment_args_key"
+
+// The model's NotificationDotsPreference: onSettingsChanged (which sets the summary): on or off from Android's notification_badging; while it is on,
+// the listener must be in the enabled listeners (its flattened name, long or short), else the summary is title_missing_notification_access and the
+// tap leads to the listener's page (setFragment(NotificationAccessConfirmation)).
+// updateUI: the state read from the system again, at each resume here (the model's observers of notification_badging and of the listeners' list
+// are its onAttached's register and registerContentObserver: the home reads at each ON_START, nothing listens in the background), as the guide
+// counts its resumes (LifecycleResumeEffect). onClick: onAttached's setIntent, "android.settings.NOTIFICATION_SETTINGS" with the highlight of
+// "notification_badging" in the page's arguments (followed whenever the preference has no fragment: on and off); with access missing,
+// NotificationAccessConfirmation.onClick's intent, the listener's settings, here Android's page of this listener (API 30), else the list.
+// https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/settings/NotificationDotsPreference.java#onSettingsChanged
+// not ported: onAttached and onDetached (the registering of SettingsCache's and the content observer: the resumes read it again, see updateUI)
+// not ported: setWidgetFrameVisible and onBindViewHolder (the preference row's warning icon: the tile says it in words)
+// not ported: onCreateDialog (NotificationAccessConfirmation's explaining pane, ui-rules 1: the tap goes straight to the listener's page)
+fun onSettingsChanged(context: Context): DotsSummary {
+    val enabled = NotificationDots.badgingOn(context)
+    if (!enabled) return DotsSummary.OFF
+    // Check if the listener is enabled or not.
+    val enabledListeners = AndroidSettings.Secure.getString(context.contentResolver, NOTIFICATION_ENABLED_LISTENERS)
+    val myListener = NotificationDots.component(context)
+    val serviceEnabled = enabledListeners != null &&
+        (enabledListeners.contains(myListener.flattenToString()) || enabledListeners.contains(myListener.flattenToShortString()))
+    return if (serviceEnabled) DotsSummary.ON else DotsSummary.ACCESS_NEEDED
+}
+
+@Composable
+fun updateUI(): DotsSummary {
+    val context = LocalContext.current
+    var checks by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        checks++
+        onPauseOrDispose { }
+    }
+    return remember(checks) { onSettingsChanged(context) }
+}
+
+/** The words of a state, the model's strings (notification_dots_desc_on, notification_dots_desc_off, title_missing_notification_access). */
+@Composable
+fun summaryLabel(summary: DotsSummary): String = stringResource(
+    when (summary) {
+        DotsSummary.ON -> R.string.notification_dots_desc_on
+        DotsSummary.OFF -> R.string.notification_dots_desc_off
+        DotsSummary.ACCESS_NEEDED -> R.string.title_missing_notification_access
+    }
+)
+
+/** The tap of the tile and of the guide's: the page [summary] leads to, see the comment above. */
+fun onClick(context: Context, summary: DotsSummary) {
+    val intent: Intent
+    if (summary != DotsSummary.ACCESS_NEEDED) {
+        // Update intent
+        val extras = Bundle()
+        extras.putString(EXTRA_FRAGMENT_HIGHLIGHT_KEY, "notification_badging")
+        intent = Intent("android.settings.NOTIFICATION_SETTINGS").putExtra(EXTRA_SHOW_FRAGMENT_ARGS, extras)
+    } else {
+        val cn = NotificationDots.component(context)
+        intent = Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            .putExtra(AndroidSettings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, cn.flattenToString())
+    }
+    runCatching { context.startActivity(intent) }.onFailure {
+        if (summary == DotsSummary.ACCESS_NEEDED) {
+            runCatching { context.startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        }
+    }
+}
+
 // Frontr's SettingsScreen: the settings read and each change written (here through SettingsStore, with Koin's koinInject as before), the
 // guide's tile saying how many steps are left (setup.leftText()), and Hidden apps' tile counting them as Frontr's Muted words tile counts its
 // words (the model's hidden list).
@@ -183,6 +263,8 @@ fun SettingsScreen(onGuide: () -> Unit, onHidden: () -> Unit) {
         onDateMode = { mode -> store.update { it.copy(dateMode = mode) } },
         onRotation = { on -> store.update { it.copy(allowRotation = on) } },
         onUpdates = { mode -> store.update { it.copy(updates = mode) } },
+        onAppNames = { on -> store.update { it.copy(drawerShowLabels = on) } },
+        onLeftHanded = { on -> store.update { it.copy(leftHanded = on) } },
         onHidden = onHidden,
         onGuide = onGuide
     )
@@ -214,6 +296,10 @@ fun SettingsContent(
     guideValue: String = "",
     hiddenCount: Int = 0,
     onRotation: (Boolean) -> Unit = {},
+    onAppNames: (Boolean) -> Unit = {},
+    onLeftHanded: (Boolean) -> Unit = {},
+    /** The Notification dots tile's state, read from the system at each resume; a test gives its own. */
+    dots: DotsSummary = updateUI(),
     /** RotationHelper.getAllowRotationDefaultValue: the Rotation tile is shown only where it is off (under 600 dp), a tablet always turns. */
     rotationDefault: Boolean = RotationHelper.getAllowRotationDefaultValue(LocalContext.current)
 ) {
@@ -260,6 +346,9 @@ fun SettingsContent(
     val shape = stringResource(R.string.settings_icon_shape)
     val shapeName = iconShapeLabel(settings.iconShape)
     val themed = stringResource(R.string.settings_themed_icons)
+    val dotsName = stringResource(R.string.notification_dots_title)
+    val appNames = stringResource(R.string.drawer_show_labels)
+    val leftHanded = stringResource(R.string.settings_left_handed)
     // Text size's step; a stored value not in TEXT_SCALES (Frontr's 0.9 of before) reads as 1, as AppSurface reads it.
     val textSize = stringResource(R.string.settings_text_size)
     val textScale = settings.textScale.takeIf { it in TEXT_SCALES } ?: 1f
@@ -320,6 +409,18 @@ fun SettingsContent(
                 summary = stringResource(R.string.settings_themed_icons_summary),
                 checked = settings.themedIcons, onChange = onThemedIcons
             ),
+            // The model's Notification dots preference (pref_icon_badging), its three summaries as the tile's value; a tap opens Android's page.
+            SettingsActionTile(
+                id = "dots", name = dotsName, title = dotsName, icon = AppIcons.Notifications,
+                value = summaryLabel(dots), summary = stringResource(R.string.settings_dots_summary),
+                onClick = { onClick(context, dots) }
+            ),
+            // The model's pref_drawer_show_labels (default on).
+            SettingsSwitchTile(
+                id = "app_names", name = appNames, title = appNames, icon = SettingsIcons.Label,
+                summary = stringResource(R.string.drawer_show_labels_summary),
+                checked = settings.drawerShowLabels, onChange = onAppNames
+            ),
             SettingsActionTile(
                 id = "opacity", name = opacity, title = opacity, icon = SettingsIcons.Opacity,
                 value = opacityValue, summary = stringResource(R.string.settings_panel_opacity_summary),
@@ -373,6 +474,12 @@ fun SettingsContent(
                 checked = settings.allowRotation ?: rotationDefault, onChange = onRotation
             )
         )) + listOf(
+            // Dialer's Left-handed switch (the suite's, in every app): the panel header's gear on the left thumb's side.
+            SettingsSwitchTile(
+                id = "lefthanded", name = leftHanded, title = leftHanded, icon = SettingsIcons.SwipeLeft,
+                summary = stringResource(R.string.settings_left_handed_summary),
+                checked = settings.leftHanded, onChange = onLeftHanded
+            ),
             // The Hidden apps screen (Trebuchet's trust apps list), opened from this section.
             SettingsActionTile(
                 id = "hidden", name = hidden, title = hidden, icon = PanelIcons.VisibilityOff,

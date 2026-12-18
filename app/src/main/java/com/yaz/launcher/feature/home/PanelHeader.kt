@@ -135,6 +135,8 @@ import com.yaz.launcher.data.glance.rememberPhone
 import com.yaz.launcher.data.notify.NotificationDots
 import com.yaz.launcher.data.settings.DateMode
 import com.yaz.launcher.ui.component.BoldIconButton
+import com.yaz.launcher.ui.component.LocalLeftHanded
+import com.yaz.launcher.ui.component.OneHandedMode
 import com.yaz.launcher.ui.component.PageGutter
 import com.yaz.launcher.ui.component.ReadableMinSize
 import com.yaz.launcher.ui.component.ZoneSurface
@@ -413,7 +415,23 @@ fun PanelHeader(
             .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .padding(horizontal = PageGutter)
     ) {
+        // Left-handed ([LocalLeftHanded], provided from the store by AppSurface as Dialer's DialerSurface provides it): the gear is laid before the
+        // clock, at the start, on the thumb's side, by OneHandedMode as Dialer's SearchPill-like rows lay their buttons; the clock's text and
+        // the layout direction stay as they are.
+        // https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/main/java/com/yaz/dialer/ui/theme/DialerSurface.kt#DialerSurface
+        val oneHandedMode = if (LocalLeftHanded.current) OneHandedMode.START else OneHandedMode.END
+        val gear: @Composable () -> Unit = {
+            if (shown) {
+                // The suite's round glass icon button: Material's 48 dp target and 24 dp icon. One tick: BoldIconButton's own.
+                BoldIconButton(onClick = onSettings) {
+                    Icon(AppIcons.Settings, contentDescription = settingsLabel)
+                }
+            } else {
+                Spacer(modifier = Modifier.minimumInteractiveComponentSize())
+            }
+        }
         Row(modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = minHeight), verticalAlignment = Alignment.CenterVertically) {
+            if (oneHandedMode == OneHandedMode.START) gear()
             // The clock: one string with its seconds and its period, singleLine as SystemUI's Clock, shrunk down to ReadableMinSize when the row is
             // narrow, as TextAutoSizeBasicTextSample sizes a BasicText; its box keeps the style's whole line height, so a shrunk clock never lowers
             // the row (https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/foundation/foundation/samples/src/main/java/androidx/compose/foundation/samples/TextAutoSizeSample.kt#TextAutoSizeBasicTextSample).
@@ -429,14 +447,7 @@ fun PanelHeader(
                     modifier = Modifier.tap(clockTap, clockLabel, zone, openClock)
                 )
             }
-            if (shown) {
-                // The suite's round glass icon button: Material's 48 dp target and 24 dp icon. One tick: BoldIconButton's own.
-                BoldIconButton(onClick = onSettings) {
-                    Icon(AppIcons.Settings, contentDescription = settingsLabel)
-                }
-            } else {
-                Spacer(modifier = Modifier.minimumInteractiveComponentSize())
-            }
+            if (oneHandedMode == OneHandedMode.END) gear()
         }
         ExpandedContent(
             minHeight = minHeight,

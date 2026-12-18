@@ -19,6 +19,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import com.yaz.launcher.data.settings.SettingsStore
 import com.yaz.launcher.data.settings.ThemeMode
+import com.yaz.launcher.feature.home.LocalShowLabels
+import com.yaz.launcher.ui.component.LocalLeftHanded
 import com.yaz.launcher.ui.glass.LocalGlass
 import com.yaz.launcher.ui.glass.rememberGlassLook
 import org.koin.compose.koinInject
@@ -56,7 +58,15 @@ fun ComponentActivity.AppSurface(content: @Composable () -> Unit) {
         val look = rememberGlassLook(MaterialTheme.colorScheme, settings.glass, quiet = true)
         // Text and icons take the theme's colour in every window: without it
         // Compose draws them black, unreadable on a dark ground.
-        CompositionLocalProvider(LocalGlass provides look, LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+        // LocalLeftHanded provided from the store, as Dialer's DialerSurface provides it, in every window of the app (MainActivity's and
+        // SettingsActivity's both draw in this frame); LocalShowLabels the same way, from the model's pref_drawer_show_labels.
+        // https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/main/java/com/yaz/dialer/ui/theme/DialerSurface.kt#DialerSurface
+        CompositionLocalProvider(
+            LocalGlass provides look,
+            LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+            LocalLeftHanded provides settings.leftHanded,
+            LocalShowLabels provides settings.drawerShowLabels
+        ) {
             Box(Modifier.fillMaxSize()) {
                 content()
             }

@@ -207,4 +207,18 @@
     <string name="guide_on">On</string>
     <string name="guide_off">Off</string>
     <string name="done">Done</string>
+
+    <!-- The model's Notification dots setting and its three states (res/values/strings.xml: notification_dots_title, notification_dots_desc_on,
+         notification_dots_desc_off, title_missing_notification_access) -->
+    <string name="notification_dots_title">Notification dots</string>
+    <string name="notification_dots_desc_on">On</string>
+    <string name="notification_dots_desc_off">Off</string>
+    <string name="title_missing_notification_access">Notification access needed</string>
+    <string name="settings_dots_summary">Android\'s switch and Launcher\'s access</string>
+    <!-- The model's pref_drawer_show_labels: its title is "App names" here -->
+    <string name="drawer_show_labels">App names</string>
+    <string name="drawer_show_labels_summary">The name under each icon of Apps and Recents</string>
+    <!-- Dialer's Left-handed tile -->
+    <string name="settings_left_handed">Left-handed</string>
+    <string name="settings_left_handed_summary">Buttons on the left</string>
 </resources>

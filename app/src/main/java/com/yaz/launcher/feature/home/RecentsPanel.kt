@@ -131,7 +131,8 @@ fun RecentsPanel(
                     // The room of the tallest name in the label's own style (AppsPanel.kt's cellLabel and rememberLabelHeight), summed in pixels as
                     // the Apps panel sums its cells.
                     val labelHeight = rememberLabelHeight(labels, label, (maxWidth - SIDE * 2) / columns)
-                    val rowHeight = with(density) { (CELL_PAD.roundToPx() * 2 + iconSize.roundToPx() + LABEL_GAP.roundToPx()).toDp() } + labelHeight
+                    val labelGap = labelRoom()
+                    val rowHeight = with(density) { (CELL_PAD.roundToPx() * 2 + iconSize.roundToPx() + labelGap.roundToPx()).toDp() } + labelHeight
                     // Rows are not scrolled: what does not fit on the page shows when a row above leaves.
                     val rows = ((maxHeight - TOP - BOTTOM) / rowHeight).toInt().coerceAtLeast(1)
                     val shown = state.recents.take(rows * columns)

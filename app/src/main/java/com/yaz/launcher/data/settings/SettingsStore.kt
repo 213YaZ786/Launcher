@@ -5,6 +5,7 @@ package com.yaz.launcher.data.settings
 import android.content.Context
 import com.yaz.launcher.core.common.writeTextAtomically
 import com.yaz.launcher.core.update.UpdateMode
+import com.yaz.launcher.ui.component.OneHandedMode
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -104,8 +105,22 @@ data class Settings(
      * persistent, its defaultValue RotationHelper.getAllowRotationDefaultValue. Null while the user has not chosen: the default is read from the display
      * (off under 600 dp, on from it), so a phone that becomes a tablet follows it.
      */
-    val allowRotation: Boolean? = null
+    val allowRotation: Boolean? = null,
+    /**
+     * The app names under the icons of Apps and Recents: the model's pref_drawer_show_labels, persistent, its defaultValue true
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/res/xml/launcher_preferences.xml#pref_drawer_show_labels).
+     */
+    val drawerShowLabels: Boolean = true,
+    /** The panel header's gear on the left thumb's side (Dialer's leftHanded: buttons move, never a gesture or the text's direction). */
+    val leftHanded: Boolean = false
 ) {
+    /**
+     * [leftHanded] as FlorisBoard's side: START for a left hand, END otherwise (Dialer's Settings.oneHandedMode).
+     * https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/main/java/com/yaz/dialer/data/settings/SettingsStore.kt#Settings
+     * https://raw.githubusercontent.com/florisboard/florisboard/v0.5.2/app/src/main/kotlin/dev/patrickgold/florisboard/ime/onehanded/OneHandedMode.kt#OneHandedMode
+     */
+    val oneHandedMode: OneHandedMode get() = if (leftHanded) OneHandedMode.START else OneHandedMode.END
+
     // One action per gesture, read by gesture: Kvaesitso's GestureSettings (swipeLeft, swipeRight, swipeUp, each its own action)
     // https://github.com/MM2-0/Kvaesitso/blob/main/core/preferences/src/main/java/de/mm20/launcher2/preferences/ui/GestureSettings.kt
     /** What [swipe] opens. */

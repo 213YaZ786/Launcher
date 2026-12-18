@@ -67,6 +67,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -199,7 +200,8 @@ fun AppsPanel(
             val labelHeight = rememberLabelHeight(
                 pinned.map { it.pin.label } + (state.apps + state.others).map { if (it.isInactiveArchive()) "  " + it.label else it.label } + profileTitles, label, columnWidth
             )
-            val rowHeight = with(density) { (CELL_PAD.roundToPx() * 2 + iconSize.roundToPx() + LABEL_GAP.roundToPx()).toDp() } + labelHeight
+            val labelGap = labelRoom()
+            val rowHeight = with(density) { (CELL_PAD.roundToPx() * 2 + iconSize.roundToPx() + labelGap.roundToPx()).toDp() } + labelHeight
             val usable = maxHeight - TOP - lineHeight
             val rows = (usable / rowHeight).toInt().coerceAtLeast(1)
             // The work profile and the private space, each with its apps (an empty one still shows its title and button).
@@ -608,6 +610,10 @@ private fun labelStyle(style: TextStyle): TextStyle {
 // centring, and two lines at most)
 @Composable
 internal fun CellLabel(text: String, archived: Boolean = false) {
+    // The model's pref_drawer_show_labels off: the icon alone, the cell keeping its name as its content description (BubbleTextView's, set by the
+    // cell's semantics); no gap and no room is left for the name (labelRoom, rememberLabelHeight).
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/res/xml/launcher_preferences.xml#pref_drawer_show_labels
+    if (!LocalShowLabels.current) return
     val style = MaterialTheme.typography.cellLabel
     val maxFontSize = style.fontSize
     val drawn = labelStyle(style).copy(color = style.color.takeOrElse { LocalContentColor.current })
@@ -651,10 +657,12 @@ internal fun CellLabel(text: String, archived: Boolean = false) {
 // not ported: measure (TextMeasurer's own, called as it is)
 @Composable
 internal fun rememberLabelHeight(labels: List<String>, style: TextStyle, cellWidth: Dp): Dp {
+    val showLabels = LocalShowLabels.current
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
-    return remember(labels, style, cellWidth, density, layoutDirection) {
+    return remember(labels, style, cellWidth, density, layoutDirection, showLabels) {
+        if (!showLabels) return@remember 0.dp
         with(density) {
             val constraints = Constraints(maxWidth = (cellWidth.roundToPx() - CELL_SIDE.roundToPx() * 2).coerceAtLeast(0))
             val lines = ceil(style.lineHeight.toPx() * 2).toInt()
@@ -992,6 +1000,17 @@ private val TOP = 14.dp
 internal val CELL_PAD = 6.dp
 internal val CELL_SIDE = 2.dp
 internal val LABEL_GAP = 4.dp
+
+/**
+ * Whether the names are drawn under the icons of Apps and Recents: the model's pref_drawer_show_labels, default true, provided by AppSurface from
+ * the settings' drawerShowLabels.
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/res/xml/launcher_preferences.xml#pref_drawer_show_labels
+ */
+val LocalShowLabels = staticCompositionLocalOf { true }
+
+/** The gap between an icon and its name: none while the names are hidden. */
+@Composable
+internal fun labelRoom(): Dp = if (LocalShowLabels.current) LABEL_GAP else 0.dp
 // AutoSizeLineBreakParts' own stepSize (GroupLabelSize.kt), given to CellLabel's autoSize and to getFontSize alike.
 // https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/ui/component/GroupLabelSize.kt#AutoSizeLineBreakParts
 private val LABEL_STEP = 0.5.sp

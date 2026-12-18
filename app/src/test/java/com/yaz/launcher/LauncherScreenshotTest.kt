@@ -102,11 +102,14 @@ import com.yaz.launcher.feature.home.AppMarks
 import com.yaz.launcher.feature.home.Fixtures
 import com.yaz.launcher.feature.home.HomeActions
 import com.yaz.launcher.feature.home.HomeContent
+import com.yaz.launcher.feature.home.LocalShowLabels
+import com.yaz.launcher.ui.component.LocalLeftHanded
 import com.yaz.launcher.feature.home.Panel
 import com.yaz.launcher.feature.home.PanelLayout
 import com.yaz.launcher.feature.settings.SettingsScreen
 import com.yaz.launcher.feature.setup.GuideContent
 import com.yaz.launcher.feature.setup.GuideScreen
+import com.yaz.launcher.feature.settings.DotsSummary
 import com.yaz.launcher.feature.setup.guideTiles
 import com.yaz.launcher.ui.component.StartRevealOverlay
 import com.yaz.launcher.ui.component.StartRevealState
@@ -117,6 +120,7 @@ import com.yaz.launcher.ui.theme.AppTheme
 import com.yaz.launcher.ui.theme.TEXT_SCALES
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -316,7 +320,13 @@ class LauncherScreenshotTest {
                         textScale = settings.textScale.takeIf { it in TEXT_SCALES } ?: 1f
                     ) {
                         val look = rememberGlassLook(MaterialTheme.colorScheme, settings.glass, quiet = true)
-                        CompositionLocalProvider(LocalGlass provides look, LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                        CompositionLocalProvider(
+                            LocalGlass provides look,
+                            LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+                            // AppSurface's LocalLeftHanded and LocalShowLabels, read from the same store.
+                            LocalLeftHanded provides settings.leftHanded,
+                            LocalShowLabels provides settings.drawerShowLabels
+                        ) {
                             Box(Modifier.fillMaxSize()) {
                                 key(picture) { body() }
                             }
@@ -668,6 +678,59 @@ class LauncherScreenshotTest {
     fun headerShortDate() {
         headerData(level = 76, charging = true, alarm = true, vibrate = true)
         headerPicture("header_short_date_narrow_font200", qualifiers = edges[1].second, fontScale = 2f) { HeaderOverApps() }
+    }
+
+    // Left-handed (point 44): the gear at the start of the header's first row, the store's leftHanded read by the frame as AppSurface reads it.
+    // Dialer's leftHandedMagnifierOnTheLeft: the screen drawn left-handed, its first element read on the left.
+    // https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/test/java/com/yaz/dialer/screenshot/MenusAndSearchTest.kt#leftHandedMagnifierOnTheLeft
+    @Test
+    fun headerLeftHanded() {
+        headerData(level = 64, charging = false)
+        GlobalContext.get().get<SettingsStore>().update { it.copy(leftHanded = true) }
+        headerPicture("header_left_handed_phone_light") { HeaderOverApps() }
+        assertTrue("the gear sits on the start side", gearCentre() < compose.onRoot().fetchSemanticsNode().size.width / 2f)
+    }
+
+    // The same header with the setting off: the gear at the end, read from its bounds (Compose's semantics tree, boundsInRoot of a fetched node:
+    // https://developer.android.com/develop/ui/compose/testing#finders).
+    // https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/test/java/com/yaz/dialer/screenshot/MenusAndSearchTest.kt#leftHandedMagnifierOnTheLeft
+    @Test
+    fun headerRightHanded() {
+        headerData(level = 64, charging = false)
+        // The picture is headerGregorian's own, taken again as it is.
+        headerPicture("header_gregorian_phone_light") { HeaderOverApps(DateMode.GREGORIAN) }
+        assertTrue("the gear sits on the end side", gearCentre() > compose.onRoot().fetchSemanticsNode().size.width / 2f)
+    }
+
+    // The header's gear is the topmost node described "Settings" (the panel's own Settings row sits lower).
+    // https://developer.android.com/develop/ui/compose/testing#finders
+    // https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/test/java/com/yaz/dialer/screenshot/MenusAndSearchTest.kt#leftHandedMagnifierOnTheLeft
+    private fun gearCentre(): Float = compose.onAllNodes(hasContentDescription("Settings")).fetchSemanticsNodes()
+        .map { it.boundsInRoot }.minByOrNull { it.top }!!.center.x
+
+    // App names off (point 40): the Apps panel with the icons alone, drawn as headerPicture draws the header's states.
+    // https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/test/java/com/yaz/dialer/screenshot/MenusAndSearchTest.kt#leftHandedMagnifierOnTheLeft
+    @Test
+    fun appsPanelWithoutNames() {
+        GlobalContext.get().get<SettingsStore>().update { it.copy(drawerShowLabels = false) }
+        headerPicture("apps_panel_without_names_phone_light") {
+            HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT)
+        }
+        // No name is drawn (the merged cell says no text), each cell keeping its name as its description (BubbleTextView's).
+        val name = Fixtures.apps.first().label
+        assertTrue(compose.onAllNodesWithText(name).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodes(hasContentDescription(name, substring = true)).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    // With the names on (the default), the same cell draws its name.
+    // https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/test/java/com/yaz/dialer/screenshot/MenusAndSearchTest.kt#leftHandedMagnifierOnTheLeft
+    @Test
+    fun appsPanelWithNames() {
+        headerPicture("apps_panel_phone_light") {
+            HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT)
+        }
+        val name = Fixtures.apps.first().label
+        assertTrue(compose.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty())
     }
 
     // ---- Settings, the real screen over the default settings (the store reads an empty files folder), drawn through SettingsActivity's own
@@ -1203,17 +1266,17 @@ class LauncherScreenshotTest {
     // of SettingsActivity (SettingsApp's guide route, in SettingsWindow).
     @Test
     fun guideStart() = captureMultiDevice("guide_start", held = true) {
-        GuideContent(guideTiles(home = false, usage = false, dots = false), reopened = false)
+        GuideContent(guideTiles(home = false, usage = false, dots = DotsSummary.OFF), reopened = false)
     }
 
     @Test
     fun guideHome() = captureMultiDevice("guide_home", held = true) {
-        GuideContent(guideTiles(home = true, usage = false, dots = false), reopened = false)
+        GuideContent(guideTiles(home = true, usage = false, dots = DotsSummary.OFF), reopened = false)
     }
 
     @Test
     fun guideDone() = captureMultiDevice("guide_done", held = true, host = Host.SETTINGS) {
-        SettingsWindow { GuideContent(guideTiles(home = true, usage = true, dots = true), reopened = true) }
+        SettingsWindow { GuideContent(guideTiles(home = true, usage = true, dots = DotsSummary.ON), reopened = true) }
     }
 
     // ---- The reveal: after Start, Home opens from the button outward with SystemUI's sparkle ripple (the kit's StartReveal.kt as it is).
@@ -1317,7 +1380,7 @@ class LauncherScreenshotTest {
         Box(Modifier.fillMaxSize()) {
             HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions())
             Box(Modifier.fillMaxSize().startRevealHole(reveal)) {
-                GuideContent(guideTiles(home = true, usage = true, dots = false), reopened = false, onStart = { origin ->
+                GuideContent(guideTiles(home = true, usage = true, dots = DotsSummary.OFF), reopened = false, onStart = { origin ->
                     reveal.origin = origin
                     reveal.currentPlayTime = 0f
                     revealing = true

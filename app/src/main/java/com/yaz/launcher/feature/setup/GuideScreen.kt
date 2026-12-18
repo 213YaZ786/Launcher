@@ -40,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -56,8 +57,13 @@ import com.yaz.launcher.R
 import com.yaz.launcher.data.apps.AppActions
 import com.yaz.launcher.data.apps.DefaultHome
 import com.yaz.launcher.data.apps.Usage
-import com.yaz.launcher.data.notify.NotificationDots
 import com.yaz.launcher.data.settings.SettingsStore
+import com.yaz.launcher.feature.settings.DotsSummary
+import com.yaz.launcher.feature.settings.SettingsIcons
+import com.yaz.launcher.feature.settings.onClick
+import com.yaz.launcher.feature.settings.summaryLabel
+import com.yaz.launcher.feature.settings.updateUI
+import com.yaz.launcher.ui.component.OneHandedMode
 import com.yaz.launcher.feature.home.setInsets
 import com.yaz.launcher.ui.component.LoadingMark
 import com.yaz.launcher.ui.component.SetupTile
@@ -88,7 +94,11 @@ fun rememberSetupTiles(): List<SetupTile> {
     }
     val isHome = remember(checks) { DefaultHome.held(context) }
     val hasUsage = remember(checks) { Usage.granted(context) }
-    val hasDots = remember(checks) { NotificationDots.accessGranted(context) }
+    // The model's three states of the Notification dots (NotificationDotsPreference.onSettingsChanged, Settings' own tile), read again at each resume.
+    val dots = updateUI()
+    // Dialer's Left-handed step, written through the store Settings writes.
+    val store: SettingsStore = koinInject()
+    val settings by store.settings.collectAsState()
     // Launcher.onActivityResult's REQUEST_HOME_ROLE: a result other than OK shows the toast set_default_home_app (AppActions.onActivityResult).
     // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#onActivityResult
     val requestHome = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -99,7 +109,9 @@ fun rememberSetupTiles(): List<SetupTile> {
     return guideTiles(
         home = isHome,
         usage = hasUsage,
-        dots = hasDots,
+        dots = dots,
+        leftHanded = settings.oneHandedMode == OneHandedMode.START,
+        onLeftHanded = { store.update { it.copy(leftHanded = !it.leftHanded) } },
         onHome = {
             val request = DefaultHome.requestIntent(context)
             if (request != null) requestHome.launch(request) else runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
@@ -111,14 +123,8 @@ fun rememberSetupTiles(): List<SetupTile> {
                 runCatching { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
             }
         },
-        onDots = {
-            // Android's page of this listener (API 30 and later: Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS with the component), else the list.
-            val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-                .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, NotificationDots.component(context).flattenToString())
-            runCatching { context.startActivity(detail) }.onFailure {
-                runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-            }
-        }
+        // The model's tap by state (Settings' tile too): Android's notification settings on and off, the listener's page with access missing.
+        onDots = { onClick(context, dots) }
     )
 }
 
@@ -132,7 +138,9 @@ fun rememberSetupTiles(): List<SetupTile> {
 fun guideTiles(
     home: Boolean,
     usage: Boolean,
-    dots: Boolean,
+    dots: DotsSummary,
+    leftHanded: Boolean = false,
+    onLeftHanded: () -> Unit = {},
     onHome: () -> Unit = {},
     onUsage: () -> Unit = {},
     onDots: () -> Unit = {}
@@ -143,6 +151,7 @@ fun guideTiles(
     val usageTitle = stringResource(R.string.guide_usage)
     val dotsName = stringResource(R.string.guide_dots_name)
     val dotsTitle = stringResource(R.string.guide_dots)
+    val leftName = stringResource(R.string.settings_left_handed)
     return listOf(
         SetupTile(
             id = "home", name = homeName, title = homeTitle, icon = AppIcons.Apps,
@@ -160,10 +169,20 @@ fun guideTiles(
         ),
         SetupTile(
             id = "dots", name = dotsName, title = dotsTitle, icon = AppIcons.Notifications,
-            state = stringResource(if (dots) R.string.guide_on else R.string.guide_off),
+            state = summaryLabel(dots),
             summary = stringResource(R.string.guide_dots_summary),
-            done = dots, required = false,
+            // Done only while the dots show: off in Android's settings or the access missing is a step left (the model's summary says which).
+            done = dots == DotsSummary.ON, required = false,
             onClick = onDots
+        ),
+        // Dialer's Left-handed step (WelcomeScreen's "leftHanded"): a preference, never a step left, done either way, its state On or Off.
+        // https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/main/java/com/yaz/dialer/feature/main/WelcomeScreen.kt
+        SetupTile(
+            id = "leftHanded", name = leftName, title = leftName, icon = SettingsIcons.SwipeLeft,
+            state = stringResource(if (leftHanded) R.string.guide_on else R.string.guide_off),
+            summary = stringResource(R.string.settings_left_handed_summary),
+            done = true, required = false,
+            onClick = onLeftHanded
         )
     )
 }
