@@ -1,0 +1,2 @@
+Fixes
+Wallpaper, in the wallpaper's menu, opens Android's picker on Android 12 and 12L.
