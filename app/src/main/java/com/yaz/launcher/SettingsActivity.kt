@@ -233,7 +233,8 @@ fun SettingsApp(args: Bundle = Bundle()) {
             )
         }
         composable(Routes.HIDDEN) {
-            HiddenAppsScreen()
+            // A cancelled lock screen leaves the page, back to Settings.
+            HiddenAppsScreen(onLeave = { nav.popBackStack() })
         }
         // The package is the route's argument, a string Navigation decodes.
         composable(Routes.ACTIVITIES, arguments = listOf(navArgument(Routes.PACKAGE) { type = NavType.StringType; defaultValue = packageName })) { entry ->

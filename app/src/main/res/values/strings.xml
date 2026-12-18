@@ -61,11 +61,10 @@
     <string name="menu_unhide">Unhide</string>
     <string name="menu_activities">Activities</string>
 
-    <!-- Hidden apps screen. The empty states as Frontr's EmptyZone: a title and one short line, no final period
-         (https://github.com/213YaZ786/Frontr/blob/main/app/src/main/java/com/frontr/app/feature/accounts/AccountsScreen.kt#AccountsScreen) -->
-    <string name="hidden_title">Hidden apps</string>
-    <string name="hidden_empty_title">No hidden apps</string>
-    <string name="hidden_empty_text">Long press an app in Apps</string>
+    <!-- Hidden and protected apps screen: the model's trust_apps_manager_name (also the lock screen's title) and trust_apps_no_lock_error -->
+    <string name="hidden_title">Hidden and protected apps</string>
+    <string name="hidden_protect">Protect</string>
+    <string name="trust_apps_no_lock_error">Please set up a secure lock screen to restrict app access</string>
 
     <!-- Activities screen: the empty state is its title alone -->
     <string name="activities_empty_title">No activities</string>

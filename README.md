@@ -34,6 +34,8 @@ Launcher as your home app when it asks.
 - Notification access, asked in the guide: the dots on the icons.
 - Hidden profiles: the private space's apps while it is unlocked.
 - Delete packages: Uninstall in an app's menu, Android asks first.
+- Biometrics: the lock screen before Hidden and protected apps and before a
+  protected app starts.
 - Expand status bar: the pull down to the notifications.
 - Internet, install packages and notifications: Launcher's own updater,
   off once Store is on the phone.

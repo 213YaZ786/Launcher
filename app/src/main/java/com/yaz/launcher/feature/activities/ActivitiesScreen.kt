@@ -40,6 +40,7 @@ import com.yaz.launcher.feature.home.rememberLaunchSource
 import com.yaz.launcher.data.apps.LauncherModel
 import com.yaz.launcher.data.settings.PinnedActivity
 import com.yaz.launcher.data.settings.SettingsStore
+import com.yaz.launcher.feature.hidden.LocalLineageUtils
 import com.yaz.launcher.feature.common.ListFrame
 import com.yaz.launcher.feature.common.ListRow
 import com.yaz.launcher.navigation.LocalReadableInset
@@ -75,6 +76,7 @@ internal fun ActivitiesScreen(
     val settings by store.settings.collectAsState()
     val context = LocalContext.current
     val haptics = rememberHaptics()
+    val lineageUtils = LocalLineageUtils.current
     val list = rememberLazyListState()
 
     // The app's entry in the main profile, for the name at once and the profile's serial the pins carry.
@@ -133,10 +135,20 @@ internal fun ActivitiesScreen(
                                 // "Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT)" (AppActivities.launch keeps its own check of the
                                 // activity first: these are explicit activities, not launcher ones, so they start through context.startActivity there)
                                 // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/views/ActivityContext.java#startActivitySafely).
+                                // An activity of a protected app asks the lock screen first: ItemClickHandler's protected branch,
+                                // `db.isPackageProtected` then startActivitySafelyAuth (LineageUtils.showLockScreen, then the start)
+                                // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/touch/ItemClickHandler.java#startAppShortcutOrInfoActivity
                                 onLaunch = { v ->
-                                    if (!AppActivities.launch(context, ComponentName(activity.packageName, activity.className), v)) {
-                                        Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show()
-                                        haptics.reject()
+                                    val start = {
+                                        if (!AppActivities.launch(context, ComponentName(activity.packageName, activity.className), v)) {
+                                            Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show()
+                                            haptics.reject()
+                                        }
+                                    }
+                                    if (activity.packageName in settings.protectedApps) {
+                                        lineageUtils.showLockScreen(context, context.getString(R.string.hidden_title)) { start() }
+                                    } else {
+                                        start()
                                     }
                                 },
                                 onToggle = { toggle(activity) }

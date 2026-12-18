@@ -1,119 +1,209 @@
 package com.yaz.launcher.feature.hidden
 
-// The Hidden apps screen, opened from Settings: the apps the user hid, A to Z, each launchable, Unhide by the toggle at the row's end
-// (Trebuchet's item_hidden_app_switch), a long press (the panes kit's PillMenu) or a swipe (SwipeRow). Trebuchet's TrustAppsActivity lists every app with a lock to hide or show it
-// (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/lineage/trust/TrustAppsActivity.java and
-// TrustAppsAdapter.java, a RecyclerView of icon, label and the hidden switch); here the apps hidden are the list, since the apps panel's long press
-// hides. Trebuchet asks for no authentication to open this list (only a "protected" app asks the lock screen to start), so none is asked here.
-// The rows are Passwords' lines with a SwipeRow and a PillMenu (YAZ/Passwords at HEAD, feature/list/ListScreen.kt, EntryItem).
+// The Hidden and protected apps screen, opened from Settings: Trebuchet's TrustAppsActivity
+// (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/lineage/trust/TrustAppsActivity.java).
+// The lock screen first (LineageUtils.showLockScreen, the platform's BiometricPrompt), then every app A to Z (LoadTrustComponentsTask), each row with
+// its Hide and Protect switches (TrustAppsAdapter's ViewHolder.bind); the row itself only switches, it starts nothing. A protected app asks the lock
+// screen before it starts (HomeScreen's startAppShortcutOrInfoActivity, ItemClickHandler's protected branch). The help dialog stays out (ui-rules 1),
+// the model follows the hidden set and the stores (no reloadIfActive), the mark shows no progress, the switches animate themselves, LazyColumn keys
+// its rows by app (no DiffUtil).
+// not ported: onCreateOptionsMenu, onOptionsItemSelected, showOnBoarding (point 45)
+// not ported: onUpdated (point 45)
+// not ported: onLoadListProgress, onLoadCompleted (point 45)
+// not ported: setupEdgeToEdge (in app/src/main/java/com/yaz/launcher/feature/common/ListParts.kt#ListFrame)
+// not ported: onCreate (in app/src/main/java/com/yaz/launcher/feature/common/ListParts.kt#ListFrame)
+// TrustAppsAdapter (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/lineage/trust/TrustAppsAdapter.java#onBindViewHolder):
+// not ported: update, Callback (point 45)
+// not ported: onCreateViewHolder, getItemCount, updateList (point 45)
+// not ported: onBindViewHolder (point 45)
+import android.app.KeyguardManager
+import android.content.Context
+import android.hardware.biometrics.BiometricManager.Authenticators
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import com.yaz.launcher.ui.component.LoadingMark
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.yaz.launcher.R
-import com.yaz.launcher.data.apps.AppEntry
-import com.yaz.launcher.data.apps.LaunchSource
 import com.yaz.launcher.data.apps.LauncherModel
 import com.yaz.launcher.data.apps.LauncherState
 import com.yaz.launcher.data.settings.SettingsStore
 import com.yaz.launcher.feature.common.ListFrame
-import com.yaz.launcher.feature.common.ListRow
+import com.yaz.launcher.feature.common.ListWidth
 import com.yaz.launcher.feature.home.AppIcon
 import com.yaz.launcher.feature.home.IconStyle
 import com.yaz.launcher.feature.home.LocalIconStyle
 import com.yaz.launcher.feature.home.listKey
-import com.yaz.launcher.feature.home.onClickAppShortcut
-import com.yaz.launcher.feature.home.rememberLaunchSource
 import com.yaz.launcher.navigation.LocalReadableInset
-import com.yaz.launcher.ui.component.BoldIconButton
-import com.yaz.launcher.ui.component.EmptyZone
-import com.yaz.launcher.ui.component.PillItem
-import com.yaz.launcher.ui.component.PillMenu
-import com.yaz.launcher.ui.component.PillMotion
-import com.yaz.launcher.ui.component.SwipeAction
-import com.yaz.launcher.ui.component.SwipeRow
+import com.yaz.launcher.ui.component.GlassSwitch
+import com.yaz.launcher.ui.component.LoadingMark
 import com.yaz.launcher.ui.component.navigationBarBottom
 import com.yaz.launcher.ui.component.rememberHaptics
-import com.yaz.launcher.ui.component.rememberPillMenu
-import com.yaz.launcher.ui.icon.PanelIcons
 import org.koin.compose.koinInject
 
+/**
+ * LineageUtils (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/lineage/LineageUtils.java#showLockScreen):
+ * the platform's BiometricPrompt, BIOMETRIC_STRONG or DEVICE_CREDENTIAL; no secure lock screen: the toast trust_apps_no_lock_error and the success
+ * runs ("Notify the user a secure keyguard is required for protected apps, but allow to set hidden apps"). Added: [onCancel], the model's
+ * onAuthenticationError "Do nothing", which here leaves the page. Open, so a test gives its own through [LocalLineageUtils].
+ */
+open class LineageUtils {
+
+    /** Shows authentication screen to confirm credentials (pin, pattern or password) for the current user of the device. */
+    open fun showLockScreen(context: Context, title: String, onCancel: () -> Unit = {}, successRunnable: () -> Unit) {
+        if (hasSecureKeyguard(context)) {
+            val authenticationCallback = object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    successRunnable()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    onCancel()
+                }
+            }
+
+            val bp = BiometricPrompt.Builder(context)
+                .setTitle(title)
+                .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
+                .build()
+
+            val handler = Handler(Looper.getMainLooper())
+            bp.authenticate(CancellationSignal(), { runnable -> handler.post(runnable) }, authenticationCallback)
+        } else {
+            // Notify the user a secure keyguard is required for protected apps,
+            // but allow to set hidden apps
+            Toast.makeText(context, R.string.trust_apps_no_lock_error, Toast.LENGTH_LONG).show()
+            successRunnable()
+        }
+    }
+
+    open fun hasSecureKeyguard(context: Context): Boolean {
+        val keyguardManager = context.getSystemService(KeyguardManager::class.java)
+        return keyguardManager != null && keyguardManager.isKeyguardSecure
+    }
+}
+
+/** The lock screen the screen and the starts of protected apps ask. */
+val LocalLineageUtils = staticCompositionLocalOf { LineageUtils() }
+
+/** TrustAppsAdapter.Listener. */
+interface Listener {
+    fun onHiddenItemChanged(component: TrustComponent)
+
+    fun onProtectedItemChanged(component: TrustComponent)
+}
+
+/**
+ * TrustAppsActivity.onHiddenItemChanged and onProtectedItemChanged (its UpdateItemTask), the model's
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/lineage/trust/TrustAppsActivity.java#onHiddenItemChanged:
+ * the hidden flag goes to the model's set ([hide], [unhide]), the protected flag to SettingsStore, written off the main thread by the store; the
+ * model follows (no reloadIfActive).
+ */
+internal class TrustAppsActivity(
+    private val store: SettingsStore,
+    private val hide: (String) -> Unit,
+    private val unhide: (String) -> Unit
+) : Listener {
+    override fun onHiddenItemChanged(component: TrustComponent) {
+        if (component.isHidden) hide(component.packageName) else unhide(component.packageName)
+    }
+
+    override fun onProtectedItemChanged(component: TrustComponent) {
+        store.update {
+            it.copy(protectedApps = if (component.isProtected) it.protectedApps + component.packageName else it.protectedApps - component.packageName)
+        }
+    }
+}
+
 @Composable
-fun HiddenAppsScreen() {
+fun HiddenAppsScreen(onLeave: () -> Unit = {}) {
     val model: LauncherModel = koinInject()
     val store: SettingsStore = koinInject()
     val state by model.state.collectAsState()
     val settings by store.settings.collectAsState()
     val context = LocalContext.current
-    val haptics = rememberHaptics()
+    val lineageUtils = LocalLineageUtils.current
+    // The lock screen before the page shows (Settings' KEY_TRUST_APPS click: showLockScreen, then the page); kept over a turn of the phone.
+    var unlocked by rememberSaveable { mutableStateOf(false) }
+    val title = stringResource(R.string.hidden_title)
+    LaunchedEffect(Unit) {
+        if (!unlocked) lineageUtils.showLockScreen(context, title, onCancel = onLeave) { unlocked = true }
+    }
+    val listener = remember(model, store) { TrustAppsActivity(store, model::hide, model::unhide) }
     CompositionLocalProvider(LocalIconStyle provides IconStyle(settings.iconShape, settings.themedIcons)) {
         HiddenAppsContent(
-            state = state,
-            // The Apps panel's path: ItemClickHandler.onClickAppShortcut (handleDisabledItemClicked, then startActivitySafely with the tapped row's launch
-            // options and its activity_not_found toast), HomeScreen's port
-            // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/touch/ItemClickHandler.java#onClickAppShortcut).
-            onLaunch = { entry -> onClickAppShortcut(null, entry, context, haptics) },
-            onLaunchFrom ={ entry, v -> onClickAppShortcut(v, entry, context, haptics) },
-            onUnhide = { entry -> model.unhide(entry.packageName) }
+            // Before the user is in, the page shows its mark and nothing of the apps.
+            state = if (unlocked) state else LauncherState(),
+            protectedApps = settings.protectedApps,
+            hasSecureKeyguard = remember(context, lineageUtils) { lineageUtils.hasSecureKeyguard(context) },
+            listener = listener
         )
     }
 }
 
-// The screen without the model, so the screenshot test draws it from fixed data: Now in Android's ForYouRoute / ForYouScreen split, the route reads
-// the state, the screen only draws it (https://github.com/android/nowinandroid/blob/main/feature/foryou/impl/src/main/kotlin/com/google/samples/apps/nowinandroid/feature/foryou/impl/ForYouScreen.kt).
+// The screen without the model, so the screenshot test draws it from fixed data: the route reads the state, the screen only draws it.
 @Composable
 fun HiddenAppsContent(
     state: LauncherState,
-    onLaunch: (AppEntry) -> Unit,
-    onUnhide: (AppEntry) -> Unit,
-    // Starts the app from the tapped row, where the launch animation starts (HomeActions.launchFrom's way); [onLaunch] by default.
-    onLaunchFrom: (AppEntry, LaunchSource?) -> Unit = { entry, _ -> onLaunch(entry) }
+    protectedApps: Set<String>,
+    hasSecureKeyguard: Boolean,
+    listener: Listener
 ) {
     val list = rememberLazyListState()
     ListFrame(stringResource(R.string.hidden_title), list) { padding ->
         Box(Modifier.fillMaxSize()) {
-            when {
-                // The mark in the middle before the model has loaded, or the empty state would flash (Dialer's RecentsScreen:
-                // https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/main/java/com/yaz/dialer/feature/recents/RecentsScreen.kt#RecentsScreen).
-                !state.loaded -> Box(Modifier.fillMaxSize().testTag("loading"), contentAlignment = Alignment.Center) { LoadingMark(size = 72.dp) }
-                state.hidden.isEmpty() -> EmptyZone(
-                    title = stringResource(R.string.hidden_empty_title),
-                    message = stringResource(R.string.hidden_empty_text),
-                    icon = PanelIcons.VisibilityOff,
-                    modifier = Modifier.fillMaxSize()
-                )
-                else -> {
-                    val inset = LocalReadableInset.current
-                    LazyColumn(
-                        state = list,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = inset + 16.dp,
-                            end = inset + 16.dp,
-                            top = padding.calculateTopPadding() + 4.dp,
-                            bottom = navigationBarBottom() + 24.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        items(state.hidden, key = { it.listKey() }) { entry ->
-                            HiddenItem(entry, onLaunch = { v -> onLaunchFrom(entry, v) }, onUnhide = { onUnhide(entry) })
-                        }
+            if (!state.loaded) {
+                // The mark in the middle before the model has loaded, 72 dp (point 56).
+                Box(Modifier.fillMaxSize().testTag("loading"), contentAlignment = Alignment.Center) { LoadingMark(size = 72.dp) }
+            } else {
+                val components = remember(state, protectedApps) { LoadTrustComponentsTask.doInBackground(state, protectedApps) }
+                val inset = LocalReadableInset.current
+                LazyColumn(
+                    state = list,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = inset + 16.dp,
+                        end = inset + 16.dp,
+                        top = padding.calculateTopPadding() + 4.dp,
+                        bottom = navigationBarBottom() + 24.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    items(components, key = { it.entry.listKey() }) { component ->
+                        ViewHolder(component, hasSecureKeyguard, listener)
                     }
                 }
             }
@@ -121,32 +211,35 @@ fun HiddenAppsContent(
     }
 }
 
-// One hidden app: SwipeRow around a Box carrying the PillMenu tracker (Passwords' EntryItem). A swipe and the menu both unhide.
+// TrustAppsAdapter.ViewHolder.bind: the icon, the label, the hidden switch, the protected switch shown only with a secure lock; a switch inverts its
+// flag ([TrustComponent.invertVisibility], [TrustComponent.invertProtection]) and tells the listener. The row is no zone: only the switches tap.
 @Composable
-private fun HiddenItem(entry: AppEntry, onLaunch: (LaunchSource?) -> Unit, onUnhide: () -> Unit) {
-    val menu = rememberPillMenu()
-    // The row and its icon, where the launch grows from (ActivityContext.getActivityLaunchOptions reads the tapped view and its icon).
-    val launchSource = rememberLaunchSource()
+private fun ViewHolder(component: TrustComponent, hasSecureKeyguard: Boolean, listener: Listener) {
     val haptics = rememberHaptics()
-    val unhide = stringResource(R.string.menu_unhide)
-    // The row leaves the way it was pushed (removes), then the list drops it.
-    SwipeRow(start = SwipeAction(PanelIcons.Visibility, unhide, removes = true, run = onUnhide), end = null) {
-        Box(menu.tracker) {
-            ListRow(
-                title = entry.label,
-                modifier = launchSource.cell,
-                leading = { AppIcon(entry, 48.dp, launchSource.iconBounds) },
-                // Trebuchet's TrustAppsAdapter: a visible toggle on every row, its tap inverts the app's visibility
-                // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/lineage/trust/TrustAppsAdapter.java).
-                trailing = {
-                    BoldIconButton(onClick = { haptics.done(); onUnhide() }) {
-                        Icon(PanelIcons.Visibility, contentDescription = unhide)
-                    }
-                },
-                onLongClick = menu::open,
-                onClick = { onLaunch(launchSource.getActivityLaunchOptions()) }
-            )
-            PillMenu(menu, listOf(PillItem(PanelIcons.Visibility, unhide, PillMotion.BOUNCE) { onUnhide() }))
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.widthIn(max = ListWidth).fillMaxWidth().padding(vertical = 4.dp)) {
+        AppIcon(component.entry, 48.dp)
+        Text(component.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 14.dp))
+        if (hasSecureKeyguard) {
+            TrustSwitch(stringResource(R.string.hidden_protect), component, component.isProtected, "protect:" + component.packageName) {
+                haptics.done()
+                listener.onProtectedItemChanged(component.invertProtection())
+            }
         }
+        TrustSwitch(stringResource(R.string.menu_hide), component, component.isHidden, "hide:" + component.packageName) {
+            haptics.done()
+            listener.onHiddenItemChanged(component.invertVisibility())
+        }
+    }
+}
+
+@Composable
+private fun TrustSwitch(name: String, component: TrustComponent, checked: Boolean, tag: String, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(start = 12.dp)) {
+        Text(name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        GlassSwitch(
+            checked = checked,
+            onCheckedChange = { onClick() },
+            modifier = Modifier.testTag(tag).semantics { contentDescription = name + ", " + component.label }
+        )
     }
 }

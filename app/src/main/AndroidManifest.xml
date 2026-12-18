@@ -24,6 +24,9 @@
     <!-- A swipe down on the home screen opens the notification shade (a normal permission; Olauncher's Utils.expandNotificationDrawer,
          https://github.com/tanujnotes/Olauncher/blob/master/app/src/main/java/app/olauncher/helper/Utils.kt). -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- The lock screen before Hidden and protected apps and before a protected app starts (the platform's BiometricPrompt, a normal permission;
+         Trebuchet's AndroidManifest-common.xml asks it too). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Store's door (update kit, StoreLink): the app tells Store when it opens and when the user leaves it. -->
     <uses-permission android:name="com.yaz.store.permission.DOOR" />
 

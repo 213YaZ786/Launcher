@@ -32,6 +32,7 @@ import kotlinx.coroutines.CompletableDeferred
 import com.yaz.launcher.feature.hidden.HiddenAppsContent
 import com.yaz.launcher.feature.home.AppsPanel
 import com.yaz.launcher.feature.home.Fixtures
+import com.yaz.launcher.feature.home.NoTrustListener
 import com.yaz.launcher.feature.home.HomeActions
 import com.yaz.launcher.feature.home.RecentsPanel
 import com.yaz.launcher.ui.glass.LocalGlass
@@ -102,16 +103,18 @@ class LoadingViewsTest {
 
     @Test
     fun hiddenAppsLoading() {
-        show { HiddenAppsContent(notLoaded, onLaunch = {}, onUnhide = {}) }
+        show { HiddenAppsContent(notLoaded, emptySet(), hasSecureKeyguard = true, listener = NoTrustListener) }
         assertLoading()
-        compose.onNodeWithText(text(R.string.hidden_empty_title)).assertDoesNotExist()
+        compose.onNodeWithText(Fixtures.full.apps.first().label).assertDoesNotExist()
     }
 
+    // LoadTrustComponentsTask.onPostExecute: the list shows once loaded
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/lineage/trust/LoadTrustComponentsTask.java#doInBackground
     @Test
-    fun hiddenAppsEmpty() {
-        show { HiddenAppsContent(Fixtures.full, onLaunch = {}, onUnhide = {}) }
+    fun hiddenAppsLoaded() {
+        show { HiddenAppsContent(Fixtures.full, emptySet(), hasSecureKeyguard = true, listener = NoTrustListener) }
         assertNotLoading()
-        compose.onNodeWithText(text(R.string.hidden_empty_title)).assertExists()
+        compose.onNodeWithText(Fixtures.full.apps.first().label).assertExists()
     }
 
     // ---- Activities (its own load: the activities of the package, off the main thread)

@@ -112,7 +112,12 @@ data class Settings(
      */
     val drawerShowLabels: Boolean = true,
     /** The panel header's gear on the left thumb's side (Dialer's leftHanded: buttons move, never a gesture or the text's direction). */
-    val leftHanded: Boolean = false
+    val leftHanded: Boolean = false,
+    /**
+     * The packages the user protected: their start asks the lock screen first (TrustDatabaseHelper's protected flag, read by ItemClickHandler's
+     * `db.isPackageProtected`), beside the hidden ones that HiddenApps keeps. Written off the main thread like every setting.
+     */
+    val protectedApps: Set<String> = emptySet()
 ) {
     /**
      * [leftHanded] as FlorisBoard's side: START for a left hand, END otherwise (Dialer's Settings.oneHandedMode).

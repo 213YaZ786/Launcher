@@ -100,6 +100,7 @@ import com.yaz.launcher.di.appModule
 import com.yaz.launcher.feature.hidden.HiddenAppsContent
 import com.yaz.launcher.feature.home.AppMarks
 import com.yaz.launcher.feature.home.Fixtures
+import com.yaz.launcher.feature.home.NoTrustListener
 import com.yaz.launcher.feature.home.HomeActions
 import com.yaz.launcher.feature.home.HomeContent
 import com.yaz.launcher.feature.home.LocalShowLabels
@@ -824,18 +825,25 @@ class LauncherScreenshotTest {
 
     @Test
     fun hiddenApps() = captureMultiDevice("hidden_apps", host = Host.SETTINGS) {
-        SettingsWindow { HiddenAppsContent(Fixtures.withHidden, onLaunch = {}, onUnhide = {}) }
+        SettingsWindow {
+            HiddenAppsContent(Fixtures.withHidden, Fixtures.withHidden.apps.take(3).mapTo(HashSet()) { it.packageName }, hasSecureKeyguard = true, listener = NoTrustListener)
+        }
     }
 
     // A one-letter name, an Arabic name and the longest name of the list, hidden.
     @Test
     fun hiddenAppsNames() = captureMultiDevice("hidden_apps_names", host = Host.SETTINGS) {
-        SettingsWindow { HiddenAppsContent(edgeNames.copy(hidden = edgeNames.apps.take(5) + edgeNames.apps[22]), onLaunch = {}, onUnhide = {}) }
+        SettingsWindow {
+            val hiddenNames = edgeNames.apps.take(5) + edgeNames.apps[22]
+            HiddenAppsContent(edgeNames.copy(apps = edgeNames.apps - hiddenNames.toSet(), hidden = hiddenNames), emptySet(), hasSecureKeyguard = true, listener = NoTrustListener)
+        }
     }
 
+    // TrustAppsAdapter's bind: `mProtectedView.setVisibility(hasSecureKeyguard ? View.VISIBLE : View.GONE)`; nothing hidden, no secure lock: Protect is not shown
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/lineage/trust/TrustAppsAdapter.java#onBindViewHolder
     @Test
-    fun hiddenAppsEmpty() = captureMultiDevice("hidden_apps_empty", host = Host.SETTINGS) {
-        SettingsWindow { HiddenAppsContent(Fixtures.full, onLaunch = {}, onUnhide = {}) }
+    fun hiddenAppsNoLock() = captureMultiDevice("hidden_apps_no_lock", host = Host.SETTINGS) {
+        SettingsWindow { HiddenAppsContent(Fixtures.full, emptySet(), hasSecureKeyguard = false, listener = NoTrustListener) }
     }
 
     // Before the model has loaded: the mark in the middle, the clock held so the frame is fixed (captureMultiDevice's `held`, from
@@ -843,7 +851,7 @@ class LauncherScreenshotTest {
     // and the same test as hiddenApps above, with its state not loaded).
     @Test
     fun hiddenAppsLoading() = captureMultiDevice("hidden_apps_loading", host = Host.SETTINGS, held = true) {
-        SettingsWindow { HiddenAppsContent(LauncherState(loaded = false), onLaunch = {}, onUnhide = {}) }
+        SettingsWindow { HiddenAppsContent(LauncherState(loaded = false), emptySet(), hasSecureKeyguard = true, listener = NoTrustListener) }
     }
 
     // ---- Activities: the real screen over a package given to Robolectric's package manager (ShadowPackageManager.installPackage).
@@ -958,12 +966,6 @@ class LauncherScreenshotTest {
         )
         val long = "Advanced network diagnostics and certificate inspector"
         captureMultiDevice("menu_activity", window = true, host = Host.SETTINGS, interact = { waitFor(long); longPress(hasText(long)) }) { SettingsWindow { SettingsApp(activitiesArgs(pkg)) } }
-    }
-
-    // A hidden app's in Hidden apps: Unhide.
-    @Test
-    fun hiddenAppMenu() = captureMultiDevice("menu_hidden_app", window = true, host = Host.SETTINGS, interact = { longPress(hasText(Fixtures.withHidden.hidden.first().label)) }) {
-        SettingsWindow { HiddenAppsContent(Fixtures.withHidden, onLaunch = {}, onUnhide = {}) }
     }
 
     // ---- The home's menus beside their item (point 13): the icon stays at its place and the menu opens beside it, as Trebuchet's ArrowPopup

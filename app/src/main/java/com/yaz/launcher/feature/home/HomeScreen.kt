@@ -146,6 +146,8 @@ import com.yaz.launcher.data.settings.IconShape
 import com.yaz.launcher.data.settings.PanelKind
 import com.yaz.launcher.data.settings.SettingsStore
 import com.yaz.launcher.data.settings.ThemeMode
+import com.yaz.launcher.feature.hidden.LineageUtils
+import com.yaz.launcher.feature.hidden.LocalLineageUtils
 import com.yaz.launcher.feature.settings.SettingsIcons
 import com.yaz.launcher.ui.component.EdgeTab
 import com.yaz.launcher.ui.component.Haptics
@@ -255,11 +257,17 @@ fun HomeScreen(
         lifecycleOwner.lifecycle.addObserver(starts)
         onDispose { lifecycleOwner.lifecycle.removeObserver(starts) }
     }
-    val actions = remember(model, store, context, starts) {
+    // ItemClickHandler's db.isPackageProtected: the protected set of SettingsStore, read when the tap comes (onClickAppShortcut's db).
+    val lineageUtils = LocalLineageUtils.current
+    val actions = remember(model, store, context, starts, lineageUtils) {
         HomeActions(
             // startActivitySafely of Launcher: the start waits for the resume when the home has not been resumed.
-            launch = { entry -> starts.startActivitySafely { onClickAppShortcut(null, entry, context, haptics) } },
-            launchFrom = { entry, source -> starts.startActivitySafely { onClickAppShortcut(source, entry, context, haptics) } },
+            launch = { entry ->
+                starts.startActivitySafely { onClickAppShortcut(null, entry, context, haptics, store.current.protectedApps, lineageUtils, starts::startActivitySafely) }
+            },
+            launchFrom = { entry, source ->
+                starts.startActivitySafely { onClickAppShortcut(source, entry, context, haptics, store.current.protectedApps, lineageUtils, starts::startActivitySafely) }
+            },
             appInfo = { entry, source ->
                 starts.startActivitySafely { if (!AppActions.appInfo(context, ComponentName(entry.packageName, entry.className), entry.user, source)) haptics.reject() }
             },
@@ -283,8 +291,14 @@ fun HomeScreen(
             },
             // ItemClickHandler.onClickAppShortcut's disabled toasts, then the start (AppShortcuts.onClickAppShortcut), through startActivitySafely.
             // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/touch/ItemClickHandler.java#L354-L376
+            // A shortcut of a protected app asks the lock screen first, as the app's own start does (startActivitySafelyAuth).
             startShortcut = { shortcut, source ->
-                starts.startActivitySafely { if (!AppShortcuts.onClickAppShortcut(context, shortcut, source)) haptics.reject() }
+                val start = { starts.startActivitySafely { if (!AppShortcuts.onClickAppShortcut(context, shortcut, source)) haptics.reject() } }
+                if (shortcut.`package` in store.current.protectedApps) {
+                    lineageUtils.showLockScreen(context, context.getString(R.string.hidden_title)) { start() }
+                } else {
+                    start()
+                }
             },
             removeFromRecents = { entry -> model.removeFromRecents(entry.packageName) },
             // ActivityContext.startActivitySafely's toast activity_not_found when Store cannot start, the reject haptic beside it.
@@ -346,12 +360,20 @@ fun HomeScreen(
             },
             // A pinned activity that cannot start says so as startActivitySafely does ("Toast.makeText(context, R.string.activity_not_found, ...)",
             // https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/views/ActivityContext.java#L456-L461).
+            // An activity of a protected app asks the lock screen first, as the app's own start does (startActivitySafelyAuth).
             launchPinned = { pin, source ->
-                starts.startActivitySafely {
-                    if (!AppActivities.launch(context, ComponentName(pin.packageName, pin.className), source)) {
-                        Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show()
-                        haptics.reject()
+                val start = {
+                    starts.startActivitySafely {
+                        if (!AppActivities.launch(context, ComponentName(pin.packageName, pin.className), source)) {
+                            Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show()
+                            haptics.reject()
+                        }
                     }
+                }
+                if (pin.packageName in store.current.protectedApps) {
+                    lineageUtils.showLockScreen(context, context.getString(R.string.hidden_title)) { start() }
+                } else {
+                    start()
                 }
             },
             unpin = { pin -> store.update { it.copy(pinned = it.pinned - pin) } },
@@ -396,20 +418,49 @@ fun HomeScreen(
 // ItemClickHandler.onClickAppShortcut and startAppShortcutOrInfoActivity, as they run for an app of the list
 // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/touch/ItemClickHandler.java#L355-L399):
 // [v] is the tapped cell, [launcher] the context; the toast of a failed start is ActivityContext.startActivitySafely's.
-internal fun onClickAppShortcut(v: LaunchSource?, shortcut: AppEntry, launcher: Context, haptics: Haptics) {
+internal fun onClickAppShortcut(
+    v: LaunchSource?,
+    shortcut: AppEntry,
+    launcher: Context,
+    haptics: Haptics,
+    db: Set<String> = emptySet(),
+    lineageUtils: LineageUtils = LineageUtils(),
+    startActivitySafely: (() -> Unit) -> Unit = { it() }
+) {
     if (shortcut.isDisabled() && AppActions.handleDisabledItemClicked(shortcut, launcher)) {
         return
     }
     // Start activities
-    startAppShortcutOrInfoActivity(v, shortcut, launcher, haptics)
+    startAppShortcutOrInfoActivity(v, shortcut, launcher, haptics, db, lineageUtils, startActivitySafely)
 }
 
 // An archived app (Android 15) takes this path too: lineage-23.0's ItemClickHandler has no branch of its own for it (its only archived test is on a
 // workspace shortcut's promise icon, onClickAppShortcut), the app's tap starts its activity and LauncherApps.startMainActivity asks Android to restore it
 // (LauncherApps.ArchiveCompatibilityParams.setEnableUnarchivalConfirmation: "the user is shown a confirmation dialog when they click an archived app"),
 // so PackageInstaller.requestUnarchive is not called here (point 38).
-private fun startAppShortcutOrInfoActivity(v: LaunchSource?, item: AppEntry, launcher: Context, haptics: Haptics) {
-    if (!AppActions.startActivitySafely(launcher, ComponentName(item.packageName, item.className), item.user, v)) haptics.reject()
+// The protected branch of https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/touch/ItemClickHandler.java#startAppShortcutOrInfoActivity:
+// `isProtected = cn != null && db.isPackageProtected(cn.getPackageName())` ([db] is the protected set), then `launcher.startActivitySafelyAuth(v, intent, item)`
+// (Launcher.startActivitySafelyAuth: LineageUtils.showLockScreen with trust_apps_manager_name, then startActivitySafely) or `launcher.startActivitySafely(v, intent, item)`.
+// A cancelled lock screen starts nothing.
+// not ported: the intent checks, the WorkspaceItemInfo branches, FloatingIconView.fetchIcon and the rest of the function (point 45)
+private fun startAppShortcutOrInfoActivity(
+    v: LaunchSource?,
+    item: AppEntry,
+    launcher: Context,
+    haptics: Haptics,
+    db: Set<String>,
+    lineageUtils: LineageUtils,
+    startActivitySafely: (() -> Unit) -> Unit
+) {
+    val cn = ComponentName(item.packageName, item.className)
+    val isProtected = cn.packageName in db
+    val start = { if (!AppActions.startActivitySafely(launcher, cn, item.user, v)) haptics.reject() }
+
+    if (isProtected) {
+        lineageUtils.showLockScreen(launcher, launcher.getString(R.string.hidden_title)) { startActivitySafely(start) }
+    } else {
+        start()
+    }
 }
 
 // The gear of the panels' header and the wallpaper's menu: Settings in its own window, SettingsActivity, found by its APPLICATION_PREFERENCES

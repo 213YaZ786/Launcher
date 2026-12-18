@@ -10,6 +10,15 @@ import com.yaz.launcher.data.apps.IconLayers
 import com.yaz.launcher.data.apps.LauncherState
 import com.yaz.launcher.data.apps.ProfileInfo
 import com.yaz.launcher.data.apps.ProfileKind
+import com.yaz.launcher.feature.hidden.Listener
+import com.yaz.launcher.feature.hidden.TrustComponent
+
+// A Hidden and protected apps screen that is only drawn: its switches tell no one. TrustAppsAdapter.Listener, here with empty calls
+// https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/lineage/trust/TrustAppsAdapter.java#Listener
+object NoTrustListener : Listener {
+    override fun onHiddenItemChanged(component: TrustComponent) {}
+    override fun onProtectedItemChanged(component: TrustComponent) {}
+}
 
 object Fixtures {
 
