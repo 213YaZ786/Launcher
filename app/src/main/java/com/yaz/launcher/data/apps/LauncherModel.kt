@@ -5,8 +5,10 @@ package com.yaz.launcher.data.apps
 // the flows are the data layer of Android's architecture guide, StateFlow for state and kotlinx.coroutines' `combine`
 // (https://developer.android.com/topic/architecture/data-layer, https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/combine.html);
 // the usage, ranking and recents are Taskbar's (https://github.com/farmerbb/Taskbar/blob/master/app/src/main/java/com/farmerbb/taskbar/ui/TaskbarController.java).
+import android.content.ComponentName
 import android.content.Context
 import android.content.pm.LauncherApps
+import android.content.pm.ShortcutInfo
 import android.content.pm.LauncherUserInfo
 import android.os.Build
 import android.os.Handler
@@ -30,6 +32,13 @@ import kotlinx.coroutines.withContext
 
 /** The most apps Recents lists: Taskbar's max_num_of_recents default (U.java, PREF_MAX_NUM_OF_RECENTS, "10"). */
 const val MAX_RECENTS = 10
+
+/** The key of BgDataModel.deepShortcutMap, a ComponentName and its user (Kotlin's Pair, equal by both). */
+typealias ComponentKey = Pair<ComponentName, UserHandle>
+
+/** ShortcutRequest.ALL: the dynamic, manifest and pinned shortcuts (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/shortcuts/ShortcutRequest.java#ALL). */
+internal const val SHORTCUT_REQUEST_ALL = LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+    LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
 
 /**
  * The apps of a locked private space are not listed, only its header is shown. After PrivateProfileManager: in STATE_DISABLED (the space is
@@ -174,7 +183,7 @@ class LauncherModel(
     private val hiddenApps: HiddenApps,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO
-) {
+) : DeepShortcutData {
     private val app = context.applicationContext
 
     private val usage = MutableStateFlow(UsageSnapshot())
@@ -263,9 +272,119 @@ class LauncherModel(
         val hideLocked: Boolean
     )
 
+    // BgDataModel.deepShortcutMap: the number of deep shortcuts of each activity, filled by [loadDeepShortcuts] at each load and kept current by
+    // ShortcutsChangedTask (ModelLauncherCallbacks.kt); [deepShortcuts] is the copy the popups read (PopupDataProvider.setDeepShortcutMap).
+    private val deepShortcutMap = HashMap<ComponentKey, Int>()
+    private val _deepShortcuts = MutableStateFlow<Map<ComponentKey, Int>>(emptyMap())
+
+    /** The count of deep shortcuts of each activity, as the last bind gave it. */
+    val deepShortcuts: StateFlow<Map<ComponentKey, Int>> = _deepShortcuts.asStateFlow()
+
+    init {
+        // LauncherApps.Callback.onShortcutsChanged reaches the model through the repository's callbacks, as ModelLauncherCallbacks hands it to its executor.
+        repository.taskExecutor = { task -> scope.launch(io) { task.execute(this@LauncherModel) } }
+    }
+
+    /**
+     * The count of every activity's deep shortcuts, read at each load: the map is emptied, then, only with the shortcut host permission, each
+     * unlocked profile's shortcuts (ShortcutRequest.ALL: dynamic, manifest and pinned) are counted. Binder calls: off the main thread.
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/model/LoaderTask.java#loadDeepShortcuts)
+     * not ported: the returned list of every shortcut (it only feeds the icon cache, which the menu does not use: the rows have no icons)
+     */
+    internal fun loadDeepShortcuts() {
+        synchronized(this) { deepShortcutMap.clear() }
+        if (AppShortcuts.hasHostPermission(app)) {
+            val userManager = app.getSystemService(UserManager::class.java)
+            val launcherApps = app.getSystemService(LauncherApps::class.java)
+            for (user in userManager.userProfiles) {
+                if (userManager.isUserUnlocked(user)) {
+                    val shortcuts = try {
+                        launcherApps.getShortcuts(LauncherApps.ShortcutQuery().setQueryFlags(SHORTCUT_REQUEST_ALL), user).orEmpty()
+                    } catch (_: SecurityException) {
+                        emptyList()
+                    } catch (_: IllegalStateException) {
+                        emptyList()
+                    }
+                    updateDeepShortcutCounts(null, user, shortcuts)
+                }
+            }
+        }
+        bindDeepShortcuts()
+    }
+
+    /**
+     * Clear all the deep shortcut counts for the given package, and re-add the new shortcut counts.
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/model/BgDataModel.java#updateDeepShortcutCounts)
+     */
+    @Synchronized
+    override fun updateDeepShortcutCounts(packageName: String?, user: UserHandle, shortcuts: List<ShortcutInfo>) {
+        if (packageName != null) {
+            val keysIter = deepShortcutMap.keys.iterator()
+            while (keysIter.hasNext()) {
+                val next = keysIter.next()
+                if (next.first.packageName == packageName && next.second == user) {
+                    keysIter.remove()
+                }
+            }
+        }
+
+        // Now add the new shortcuts to the map.
+        for (shortcut in shortcuts) {
+            val shouldShowInContainer = shortcut.isEnabled &&
+                (shortcut.isDeclaredInManifest || shortcut.isDynamic) &&
+                shortcut.activity != null
+            if (shouldShowInContainer) {
+                val targetComponent: ComponentKey = shortcut.activity!! to shortcut.userHandle
+
+                val previousCount = deepShortcutMap[targetComponent]
+                deepShortcutMap[targetComponent] = if (previousCount == null) 1 else previousCount + 1
+            }
+        }
+    }
+
+    /** TaskController.bindDeepShortcuts: the popups get a copy of the map (PopupDataProvider.setDeepShortcutMap). */
+    @Synchronized
+    override fun bindDeepShortcuts() {
+        _deepShortcuts.value = HashMap(deepShortcutMap)
+    }
+
+    // not ported: addItem (platform: no workspace items, the model holds apps only)
+    // not ported: bindAllApplications (in LauncherModel#state: the panels read the model's flow)
+    // not ported: bindAllWidgets (platform: no widgets)
+    // not ported: bindAppsAdded (in AppsRepository#applyPackages)
+    // not ported: bindDeepShortcutMap (in LauncherModel#bindDeepShortcuts: the flow the menus read)
+    // not ported: bindExtraContainerItems (platform: no predictions or extra containers)
+    // not ported: bindIncrementalDownloadProgressUpdated (platform: no promise icons)
+    // not ported: bindInflatedItems (platform: no workspace items)
+    // not ported: bindItems (platform: no workspace items)
+    // not ported: bindItemsModified (platform: no workspace items)
+    // not ported: bindItemsUpdated (platform: no workspace items)
+    // not ported: bindScreens (platform: no workspace screens)
+    // not ported: bindSmartspaceWidget (platform: no smartspace)
+    // not ported: bindStringCache (platform: no string cache)
+    // not ported: bindWorkspaceComponentsRemoved (platform: no workspace items)
+    // not ported: clearPendingBinds (platform: no pending binds, the flow is the bind)
+    // not ported: finishBindingItems (platform: no workspace items)
+    // not ported: FixedContainerItems (platform: no predictions or extra containers)
+    // not ported: forAllWorkspaceItemInfos (platform: no workspace items)
+    // not ported: getItemInflater (platform: no workspace items)
+    // not ported: getPagesToBindSynchronously (platform: no workspace pages)
+    // not ported: onInitialBindComplete (platform: no workspace)
+    // not ported: preAddApps (platform: no workspace items)
+    // not ported: setIsFirstPagePinnedItemEnabled (platform: no workspace)
+    // not ported: startBinding (platform: no workspace)
+    // not ported: clear (platform: the model's maps are rebuilt by each load, nothing else holds items)
+    // not ported: collectWorkspaceScreens (platform: no workspace screens)
+    // not ported: dump (platform: no dumpsys of the model)
+    // not ported: removeItem (platform: no workspace items)
+    // not ported: toString (platform: no log of the model)
+    // not ported: updateShortcutPinnedState (platform: no pinned shortcut items)
+
     /** A screen ([owner]) came to the front: read everything and follow the changes, unless another screen already does. */
     fun start(owner: Any) {
         owners.add(owner)
+        // LoaderTask.loadDeepShortcuts, at each load: each time a screen comes to the front.
+        scope.launch(io) { loadDeepShortcuts() }
         if (job != null) return
         repository.start()
         hideWhenLocked.start()

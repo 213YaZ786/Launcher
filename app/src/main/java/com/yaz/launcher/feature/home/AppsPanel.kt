@@ -7,7 +7,7 @@ package com.yaz.launcher.feature.home
 // lists recipe (https://developer.android.com/develop/ui/compose/lists, "Lazy grids"), with as many rows as fit the height and a column a
 // third of the pane wide, so the next column starts at the right edge. The order is the model's (most used of the last 7 days, then A to Z).
 // The long press is the message menu of every app, the panes kit's PillMenu (SMS's menu; usage as YAZ/Gallery's AlbumsScreen.AlbumCard):
-// the app's shortcuts (Trebuchet's PopupPopulator, at most four), Activities (sdex/ActivityManager), App info, Hide (Trebuchet's hidden apps,
+// the app's shortcuts (Trebuchet's PopupPopulator, at most four, counted when the menu opens), Activities (sdex/ActivityManager), App info, Hide (Trebuchet's hidden apps,
 // https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/lineage/trust/HiddenAppsFilter.java) and Uninstall.
 import android.content.pm.ShortcutInfo
 import androidx.compose.animation.core.LinearEasing
@@ -55,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +89,9 @@ import androidx.compose.ui.unit.sp
 import com.yaz.launcher.R
 import com.yaz.launcher.data.apps.AppActions
 import com.yaz.launcher.data.apps.AppEntry
+import com.yaz.launcher.data.apps.AppShortcuts
+import com.yaz.launcher.data.apps.LaunchSource
+import com.yaz.launcher.ui.component.PillMenuState
 import com.yaz.launcher.data.apps.LauncherState
 import com.yaz.launcher.data.apps.ProfileInfo
 import com.yaz.launcher.data.apps.ProfileKind
@@ -238,6 +242,12 @@ fun AppsPanel(
                 }
             }
 
+            // The keys of the cells listed now: a menu whose app leaves them is dismissed (PopupContainerWithArrow.dismissInvalidPopup).
+            val listed = remember(pinned, state.apps, others) {
+                (pinned.map { "pin/" + it.pin.packageName + "/" + it.pin.className + "/" + it.pin.userSerial } +
+                    state.apps.map { it.listKey() } + others.flatten().map { it.listKey() }).toSet()
+            }
+            CompositionLocalProvider(LocalListedKeys provides listed) {
             if (edge == Panel.BOTTOM) {
                 // From the bottom the list goes up and down, as the Pixel Launcher's and Trebuchet's drawer: Compose's LazyVerticalGrid
                 // (https://developer.android.com/develop/ui/compose/lists, "Lazy grids"), a profile starting a new row (the rest of the
@@ -289,6 +299,7 @@ fun AppsPanel(
                         appCells(pinned, state, profiles, currentStates, blocks, columnWidth, iconSize, actions)
                     }
                 }
+            }
             }
         }
     }
@@ -484,30 +495,19 @@ internal fun <T> profileBlocks(
 // https://github.com/sdex/ActivityManager/blob/main/app/src/main/java/com/sdex/activityrunner/shortcut/ShortcutManager.kt).
 @Composable
 private fun PinnedCell(row: PinnedRow, iconSize: Dp, actions: HomeActions, modifier: Modifier = Modifier) {
-    val menu = rememberPillMenu()
-    CloseOnHome(menu)
-    val launchSource = rememberLaunchSource()
     val remove = stringResource(R.string.menu_remove_shortcut)
-    val press = rememberIconPress()
-    // LauncherAccessibilityDelegate.getSupportedActions: the cell's custom actions (point 32).
-    val supportedActions = getSupportedActions(row.app, row.app, actions) { menu.open() }
-    Box(modifier.then(menu.tracker)) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(launchSource.cell)
-                // The long click's label for TalkBack: the menu's one action (BubbleTextView.java#L535-L545, as the app cells).
-                .semantics { onLongClick(label = remove, action = null) }
-                .then(supportedActions)
-                .iconClickable(press, onLongClick = menu::open, onClick = { actions.launchPinned(row.pin, launchSource.getActivityLaunchOptions()) })
-                .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
-        ) {
-            AppIcon(row.app, iconSize, launchSource.iconBounds.then(menu.iconBounds).then(press.icon), forceHideDot = menu.shown && !menu.leaving)
-            CellLabel(row.pin.label)
-        }
-        PillMenu(menu, listOf(PillItem(AppIcons.Close, remove, PillMotion.DROP, danger = true) { actions.unpin(row.pin) }), placement = PillPlacement.BESIDE)
-    }
+    // The app's one menu (AppCell's), with Remove added; a pinned activity of an app that is not active keeps Remove alone. The long click's label for
+    // TalkBack is Remove (BubbleTextView.java#L535-L545, as the app cells), the cell says its label alone.
+    AppCell(
+        row.app, iconSize, actions, modifier,
+        label = row.pin.label,
+        description = row.pin.label,
+        deepShortcut = remove,
+        listKey = "pin/" + row.pin.packageName + "/" + row.pin.className + "/" + row.pin.userSerial,
+        extra = listOf(PillItem(AppIcons.Close, remove, PillMotion.DROP, danger = true) { actions.unpin(row.pin) }),
+        keepExtraWhenInactive = true,
+        onClick = { actions.launchPinned(row.pin, it) }
+    )
 }
 
 // The style of the name under an icon: Material 3's bodyMedium, 14 sp, as Frontr's names (nothing under 14 sp, Suite U1:
@@ -657,61 +657,84 @@ private fun Density.didOverflow(measurer: TextMeasurer, style: TextStyle, constr
 
 /**
  * One app: its icon, its label under it (two lines at most, at 14 sp at least, a long word hyphenated, the rest ellipsized). Tap starts it; a
- * long press opens the menu with its shortcuts, App info and Uninstall.
+ * long press opens the menu of the app (PopupContainerWithArrow.showForIcon: its shortcuts, Update in Store, Activities, App info, Hide, Uninstall),
+ * the one menu the pinned and Recents cells use too through the parameters: the cell's [label], its [description] for TalkBack, what its [column]
+ * adds (Recents' drag), the [longClickLabel], the [extra] rows (Remove, Remove from this list) and what a tap does ([onClick], given the cell's
+ * launch source). The rows are known in the long press's frame (populateAndShowRows) and the shortcuts fill theirs after (createUpdateRunnable).
+ * Taken from this function of the app's last release, with the rows moved out of the wait for the query:
+ * (https://raw.githubusercontent.com/213YaZ786/Launcher/main/app/src/main/java/com/yaz/launcher/feature/home/AppsPanel.kt#AppCell)
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AppCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, modifier: Modifier = Modifier) {
+internal fun AppCell(
+    entry: AppEntry,
+    iconSize: Dp,
+    actions: HomeActions,
+    modifier: Modifier = Modifier,
+    label: String = entry.label,
+    // BubbleTextView.applyLabel: the label TalkBack reads, "Chrome, Work" for a work app, "Disabled ..." for a suspended one; the text drawn stays the label.
+    description: String = entry.applyContentDescription(),
+    column: Modifier = Modifier,
+    deepShortcut: String = stringResource(R.string.action_deep_shortcut),
+    listKey: String = entry.listKey(),
+    extra: List<PillItem> = emptyList(),
+    keepExtraWhenInactive: Boolean = false,
+    onClick: (LaunchSource?) -> Unit = { actions.launchFrom(entry, it) }
+) {
     val menu = rememberPillMenu()
     CloseOnHome(menu)
+    val container = remember { PopupContainerWithArrow(menu) }
     val launchSource = rememberLaunchSource()
-    // BubbleTextView.applyLabel: the label TalkBack reads, "Chrome, Work" for a work app, "Disabled ..." for a suspended one; the text drawn stays the label.
-    val description = entry.applyContentDescription()
-    val scope = rememberCoroutineScope()
-    var shortcuts by remember { mutableStateOf(emptyList<ShortcutInfo>()) }
-    // SecondaryDropTarget.getButtonType: Uninstall is offered only when it answers UNINSTALL (no user restriction, not the private space, not a
-    // system app, an uninstall target); asked with the shortcuts before the menu opens, off the main thread.
-    var buttonType by remember { mutableIntStateOf(AppActions.INVALID) }
-    // The long press's fill, dropped when Home is pressed before the menu opens (CloseOnHome's signal; the screen turning off leaves a menu).
-    var populating by remember { mutableStateOf<Job?>(null) }
-    LaunchedEffect(LocalHomeSignal.current) { populating?.cancel() }
-    val deepShortcut = stringResource(R.string.action_deep_shortcut)
+    val marks = LocalAppMarks.current
+    val dragLayer = LocalDragLayer.current
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.bodyLarge
+    val availableWidth = with(LocalDensity.current) { SHORTCUT_TEXT_WIDTH.toPx() }
+    val keepExtra = keepExtraWhenInactive && extra.isNotEmpty()
+    val supportsShortcuts = supportsShortcuts(entry)
+    // PopupPopulator.createUpdateRunnable's query, off the main thread; the cell's coroutine goes with the cell.
+    LaunchedEffect(container.update) {
+        if (container.update > 0) container.shortcutViews = createUpdateRunnable(entry, actions)
+    }
+    // PopupContainerWithArrow.dismissInvalidPopup, as the list or the app changes.
+    val listed = LocalListedKeys.current
+    val isAttachedToWindow = listed == null || listKey in listed
+    LaunchedEffect(isAttachedToWindow, supportsShortcuts, keepExtra, menu.shown) {
+        container.dismissInvalidPopup(isAttachedToWindow, supportsShortcuts || keepExtra)
+    }
     val info = stringResource(R.string.menu_app_info)
     val uninstall = stringResource(R.string.menu_uninstall)
     val hide = stringResource(R.string.menu_hide)
     val activities = stringResource(R.string.menu_activities)
     val updateInStore = stringResource(R.string.menu_update_in_store)
-    val items = shortcuts.map { shortcut ->
-        PillItem(AppIcons.Play, (shortcut.shortLabel ?: shortcut.longLabel ?: shortcut.id).toString(), PillMotion.BOUNCE) { actions.startShortcut(shortcut, launchSource.getActivityLaunchOptions()) }
-    } + listOfNotNull(
-        // An app of ours with an update waiting: Store opens (it shows no page per app).
-        if (LocalAppMarks.current.update(entry)) PillItem(AppIcons.ArrowCircleUp, updateInStore, PillMotion.BOUNCE) { actions.openStore() } else null,
+    val shortcuts = container.shortcutViews
+    val items = extra + if (!supportsShortcuts) emptyList() else (0 until container.deepShortcutCount).mapNotNull { i ->
+        val shortcut = shortcuts?.getOrNull(i)
+        when {
+            shortcut != null -> PillItem(
+                AppIcons.Play,
+                applyShortcutInfo(shortcut, availableWidth) { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width.toFloat() },
+                PillMotion.BOUNCE
+            ) { actions.startShortcut(shortcut, launchSource.getActivityLaunchOptions()) }
+            // The row waits for its shortcut (the model's view is there, empty, until the update runnable posts it); once the query is done a
+            // row with no shortcut goes.
+            shortcuts == null -> PillItem(AppIcons.Play, "", PillMotion.BOUNCE) { }
+            else -> null
+        }
+    } + if (!supportsShortcuts) emptyList() else listOfNotNull(
+        // An app of ours with an update waiting: the installer's page of the app (Store's root when it has none).
+        if (marks.update(entry)) PillItem(AppIcons.ArrowCircleUp, updateInStore, PillMotion.BOUNCE) { actions.openAppMarket(entry) } else null,
         // The activities of an app of the main profile only: another profile's packages are not visible to this app, and an explicit intent
         // could not start an activity there.
         if (entry.profile == ProfileKind.MAIN) PillItem(PanelIcons.Code, activities, PillMotion.BOUNCE) { actions.openActivities(entry) } else null,
         PillItem(AppIcons.Info, info, PillMotion.WIGGLE) { actions.appInfo(entry, launchSource.getActivityLaunchOptions()) },
         PillItem(PanelIcons.VisibilityOff, hide, PillMotion.WIGGLE) { actions.hide(entry) },
-        if (buttonType == AppActions.UNINSTALL) PillItem(AppIcons.Delete, uninstall, PillMotion.DROP, danger = true) { actions.uninstall(entry) } else null
+        // SecondaryDropTarget's UNINSTALL for the owner's and the work profile's apps, SystemShortcut.UNINSTALL_APP for the private space's.
+        if (container.buttonType == AppActions.UNINSTALL || container.uninstallApp) PillItem(AppIcons.Delete, uninstall, PillMotion.DROP, danger = true) { actions.uninstall(entry) } else null
     )
     val press = rememberIconPress()
-    // PopupContainerWithArrow.populateAndShowRows
-    // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Trebuchet/lineage-22.2/src/com/android/launcher3/popup/PopupContainerWithArrow.java#populateAndShowRows):
-    // showForIcon counts the deep shortcuts and builds the system shortcuts first, then populateAndShowRows adds every row
-    // before show(), so the block never grows once open. Here the shortcuts (PopupPopulator's query, sorted and cut by
-    // sortAndFilterShortcuts inside it; a refusal or another home app gives none) and Uninstall's button type are asked
-    // together off the main thread, then the menu opens with all its rows. The press gave its haptic already
-    // (View.performLongClick's, before showForIcon): the menu opens without a second one.
-    val showForIcon = {
-        populating?.cancel()
-        populating = scope.launch {
-            val deepShortcuts = async { actions.shortcuts(entry) }
-            val systemShortcuts = async { actions.getButtonType(entry) }
-            shortcuts = deepShortcuts.await()
-            buttonType = systemShortcuts.await()
-            menu.open(haptic = false)
-        }
-        Unit
-    }
+    // PopupContainerWithArrow.showForIcon: the menu opens in the long press's frame, with its rows known.
+    val showForIcon = { container.showForIcon(entry, dragLayer, marks, actions, keepExtra); Unit }
     // LauncherAccessibilityDelegate.getSupportedActions: Shortcut Menu and Uninstall as TalkBack's custom actions (point 32).
     val supportedActions = getSupportedActions(entry, entry, actions, showForIcon)
     Box(modifier.then(menu.tracker)) {
@@ -719,6 +742,7 @@ private fun AppCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, modifie
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
+                .then(column)
                 .then(launchSource.cell)
                 // BubbleTextView.onInitializeAccessibilityNodeInfo adds the action's label for TalkBack; the long click opens the shortcut menu
                 // (R.string.action_deep_shortcut). BubbleTextView sets no click label: the tap says the description alone.
@@ -728,15 +752,143 @@ private fun AppCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, modifie
                 .iconClickable(
                     press,
                     onLongClick = showForIcon,
-                    onClick = { actions.launchFrom(entry, launchSource.getActivityLaunchOptions()) }
+                    onClick = { onClick(launchSource.getActivityLaunchOptions()) }
                 )
                 .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
         ) {
             AppIcon(entry, iconSize, launchSource.iconBounds.then(menu.iconBounds).then(press.icon), forceHideDot = menu.shown && !menu.leaving)
-            CellLabel(entry.label)
+            CellLabel(label)
         }
         // A home screen's menu: beside the icon, which stays (Trebuchet's PopupContainerWithArrow).
         PillMenu(menu, items, placement = PillPlacement.BESIDE)
+    }
+}
+
+// The text of a shortcut's row: the menu's pane at its least width (PillMenu's PANE_WIDTH, 260 dp) less its row's paddings, 16 dp each side, the
+// icon, 24 dp, and the space between, 12 dp (GlassMenu's DropdownMenuItemContent), in the row's own style (bodyLarge).
+private val SHORTCUT_TEXT_WIDTH = 260.dp - 32.dp - 24.dp - 12.dp
+
+/**
+ * DeepShortcutView.applyShortcutInfo's label: the long label as long as it exists and fits, else the short one. [measureText] is the width of a text
+ * in the row's style, [availableWidth] the room the row's text has.
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/shortcuts/DeepShortcutView.java#applyShortcutInfo)
+ * not ported: DeepShortcutView (platform: the row is a PillItem)
+ * not ported: onFinishInflate (platform: the row is a PillItem)
+ * not ported: setBackground (platform: the row is a PillItem)
+ * not ported: setBackgroundResource (platform: the row is a PillItem)
+ * not ported: tryUpdateTextBackground (platform: the row is a PillItem)
+ * not ported: getBubbleText (platform: the row is a PillItem)
+ * not ported: setWillDrawIcon (platform: the row has no icon of the shortcut)
+ * not ported: willDrawIcon (platform: the row has no icon of the shortcut)
+ * not ported: getIconCenter (platform: the row is a PillItem)
+ * not ported: getFinalInfo (platform: no workspace to drop the shortcut on)
+ * not ported: getIconView (platform: the row has no icon of the shortcut)
+ * not ported: getDetail (the row keeps its ShortcutInfo in its action)
+ */
+internal fun applyShortcutInfo(detail: ShortcutInfo, availableWidth: Float, measureText: (String) -> Float): String {
+    // Use the long label as long as it exists and fits.
+    val longLabel = detail.longLabel
+    val usingLongLabel = !longLabel.isNullOrEmpty() && measureText(longLabel.toString()) <= availableWidth
+    return (if (usingLongLabel) longLabel else detail.shortLabel ?: detail.longLabel ?: detail.id).toString()
+}
+
+/**
+ * PopupPopulator.createUpdateRunnable: the shortcuts of [originalInfo]'s activity in its user, `withContainer(activity)` and PUBLISHED, sorted and
+ * cut by sortAndFilterShortcuts (all behind [HomeActions.shortcuts]), off the main thread; the caller applies them to its [shortcutViews]' rows.
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/popup/PopupPopulator.java#createUpdateRunnable)
+ * not ported: sortAndFilterShortcuts (in data/apps/AppShortcuts#sortAndFilter)
+ */
+internal suspend fun createUpdateRunnable(originalInfo: AppEntry, actions: HomeActions): List<ShortcutInfo> {
+    val shortcuts = actions.shortcuts(originalInfo)
+    return shortcuts
+}
+
+/**
+ * PopupContainerWithArrow, the state of an app's menu: the rows of its [menu] are known in the long press's frame (the count of deep shortcut rows
+ * and the system shortcuts' answers), the shortcuts fill their rows after.
+ */
+internal class PopupContainerWithArrow(val menu: PillMenuState) {
+    var deepShortcutCount by mutableIntStateOf(0)
+    var buttonType by mutableIntStateOf(AppActions.INVALID)
+    var uninstallApp by mutableStateOf(false)
+
+    /** The shortcuts of the deep shortcut rows: null until the update runnable is done. */
+    var shortcutViews by mutableStateOf<List<ShortcutInfo>?>(null)
+
+    /** Goes up each time the rows are to be filled. */
+    var update by mutableIntStateOf(0)
+
+    /**
+     * Shows a popup with shortcuts associated with a Launcher icon: none when another menu is open (getOpen) or when the app is not active
+     * (ShortcutUtil.supportsShortcuts); else the rows are counted and decided at once (populateAndShowRows) and the menu opens, without a second
+     * haptic (View.performLongClick's was given before). [keepExtra]: the cell's own rows stay for an app that is not active.
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/popup/PopupContainerWithArrow.java#showForIcon)
+     * @return the container if shown or null.
+     * not ported: PopupContainerWithArrow (platform: the menu is the kit's PillMenu)
+     * not ported: getAccessibilityInitialFocusView (platform: PillMenu's own semantics)
+     * not ported: getAccessibilityDelegate (platform: PillMenu's own semantics)
+     * not ported: onInterceptTouchEvent (platform: PillMenu's own touches)
+     * not ported: isOfType (platform: one type of floating view here)
+     * not ported: getItemClickListener (platform: each PillItem has its action)
+     * not ported: setPopupItemDragHandler (platform: no drag out of the menu, nothing to drop on)
+     * not ported: getItemDragHandler (platform: no drag out of the menu, nothing to drop on)
+     * not ported: onControllerInterceptTouchEvent (platform: no touch controller)
+     * not ported: canShow (platform: the menu is shown as soon as it is opened)
+     * not ported: configureForLauncher (platform: no drag controller, no live update handler)
+     * not ported: loadAppShortcuts (in AppsPanel.kt#rememberAppPopup)
+     * not ported: addAllShortcuts (in AppsPanel.kt#rememberAppPopup)
+     * not ported: getWidgetShortcut (platform: no widgets)
+     * not ported: getNonWidgetSystemShortcuts (in AppsPanel.kt#rememberAppPopup)
+     * not ported: addSystemShortcuts (in AppsPanel.kt#rememberAppPopup)
+     * not ported: addSystemShortcutsIconsOnly (platform: no icons only layout)
+     * not ported: addDeepShortcuts (in AppsPanel.kt#rememberAppPopup)
+     * not ported: getOriginalIcon (platform: the cell's icon is marked by PillMenuState.iconBounds)
+     * not ported: getSystemShortcutContainer (platform: the rows are one list)
+     * not ported: getWidgetContainer (platform: no widgets)
+     * not ported: setWidgetContainer (platform: no widgets)
+     * not ported: getTitleForAccessibility (platform: PillMenu's own semantics)
+     * not ported: getTargetObjectLocation (platform: PillMenu's placeBeside)
+     * not ported: updateHiddenShortcuts (platform: no shortcut hidden under a drag)
+     * not ported: initializeWidgetShortcut (platform: no widgets)
+     * not ported: initializeSystemShortcut (platform: the rows are PillItems)
+     * not ported: createPreDragCondition (platform: no drag out of the menu)
+     * not ported: onDropCompleted (platform: no drag out of the menu)
+     * not ported: onDragStart (platform: no drag out of the menu)
+     * not ported: onDragEnd (platform: no drag out of the menu)
+     * not ported: onCreateCloseAnimation (platform: PillMenu's own exit)
+     * not ported: closeComplete (platform: PillMenu's own exit)
+     * not ported: getOpen (in feature/home/HomeParts.kt#getOpenView)
+     */
+    fun showForIcon(icon: AppEntry, dragLayer: BaseDragLayer?, popupDataProvider: AppMarks, actions: HomeActions, keepExtra: Boolean): PopupContainerWithArrow? {
+        if (getOpenView(dragLayer) != null) {
+            // There is already an items container open, so don't open this one.
+            return null
+        }
+        val item = icon
+        val active = supportsShortcuts(item)
+        if (!active && !keepExtra) {
+            return null
+        }
+        val deepShortcutCount = if (active) minOf(popupDataProvider.getShortcutCountForItem(item), AppShortcuts.MAX_SHORTCUTS) else 0
+        // The system shortcuts: Uninstall's answers, asked here on the main thread as the model asks them (SecondaryDropTarget.setupItemInfo).
+        buttonType = if (active) actions.setupItemInfo(item) else AppActions.INVALID
+        uninstallApp = active && actions.uninstallApp(item)
+        this.deepShortcutCount = deepShortcutCount
+        shortcutViews = null
+        if (deepShortcutCount > 0) update++
+        menu.open(haptic = false)
+        return this
+    }
+
+    /**
+     * Dismisses the popup if it is no longer valid: its app is no longer in the panel's list, or no longer supports shortcuts.
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/popup/PopupContainerWithArrow.java#dismissInvalidPopup)
+     */
+    fun dismissInvalidPopup(isAttachedToWindow: Boolean, supportsShortcuts: Boolean) {
+        val popup = this
+        if (popup.menu.shown && (!isAttachedToWindow || !supportsShortcuts)) {
+            popup.menu.close()
+        }
     }
 }
 

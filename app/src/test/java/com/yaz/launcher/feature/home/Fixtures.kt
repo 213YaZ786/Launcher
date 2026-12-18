@@ -2,6 +2,7 @@ package com.yaz.launcher.feature.home
 
 // Fixed data for the screenshot tests: apps with plain coloured icons and names of every length, as Store's Fixtures
 // (https://github.com/213YaZ786/Store/blob/main/app/src/test/java/com/yaz/store/feature/home/Fixtures.kt) gives its catalogue.
+import android.content.ComponentName
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import com.yaz.launcher.data.apps.AppEntry
@@ -36,6 +37,9 @@ object Fixtures {
             icon = icon(i)
         )
     }
+
+    /** The model's count of deep shortcuts (BgDataModel.deepShortcutMap) for every app of [apps]: four, the most a menu shows. */
+    val fourShortcuts = AppMarks(shortcuts = apps.associate { (ComponentName(it.packageName, it.className) to it.user) to 4 })
 
     /** Usage access granted, nine recent apps. */
     val full = LauncherState(loaded = true, usageGranted = true, apps = apps, recents = apps.shuffled(java.util.Random(7)).take(9))

@@ -56,7 +56,26 @@ class AppsRepository(
     val state: StateFlow<AppsState> = _state.asStateFlow()
 
     private val model = io.limitedParallelism(1)
-    private val callbacks = ModelLauncherCallbacks(::onPackages)
+    // ModelLauncherCallbacks's taskExecutor, the consumer that runs a model update task
+    // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/model/ModelLauncherCallbacks.kt#taskExecutor):
+    // set by LauncherModel, which runs ShortcutsChangedTask on its data.
+    // not ported: onInstallSessionCreated (platform: no promise icons)
+    // not ported: onPackageAdded (in data/apps/ModelLauncherCallbacks.kt#onPackageAdded)
+    // not ported: onPackageChanged (in data/apps/ModelLauncherCallbacks.kt#onPackageChanged)
+    // not ported: onPackageLoadingProgressChanged (platform: no incremental download progress)
+    // not ported: onPackageRemoved (in data/apps/ModelLauncherCallbacks.kt#onPackageRemoved)
+    // not ported: onPackagesAvailable (in data/apps/ModelLauncherCallbacks.kt#onPackagesAvailable)
+    // not ported: onPackagesRemoved (in data/apps/ModelLauncherCallbacks.kt#onPackageRemoved)
+    // not ported: onPackagesSuspended (in data/apps/ModelLauncherCallbacks.kt#onPackagesSuspended)
+    // not ported: onPackageStateChanged (platform: no promise icons)
+    // not ported: onPackagesUnavailable (in data/apps/ModelLauncherCallbacks.kt#onPackagesUnavailable)
+    // not ported: onPackagesUnsuspended (in data/apps/ModelLauncherCallbacks.kt#onPackagesUnsuspended)
+    // not ported: onSessionFailure (platform: no install sessions)
+    // not ported: onShortcutsChanged (in data/apps/ModelLauncherCallbacks.kt#onShortcutsChanged)
+    // not ported: onUpdateSessionDisplay (platform: no install sessions)
+    @Volatile
+    var taskExecutor: (ShortcutsChangedTask) -> Unit = {}
+    private val callbacks = ModelLauncherCallbacks(::onPackages) { task -> taskExecutor(task) }
     private val profileEvents = ProfileEvents(app) { scope.launch(model) { loadAll(onlyChanged = true) } }
     private var started = false
 

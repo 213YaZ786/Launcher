@@ -142,7 +142,8 @@ object AppActions {
     // not ported: onAlarm (the cache holds the time it ends and is emptied by the next call after it: an Alarm on a handler would be a timer left running)
     // not ported: onAttachedToWindow and onDetachedFromWindow (they only move the alarm)
     // not ported: onFinishInflate and setupUi (the drop target's drawable and text; the menu entry has its own)
-    // not ported: setupItemInfo, supportsDrop and supportsAccessibilityDrop (drag and drop; the menu asks getButtonType itself)
+    // setupItemInfo and supportsAccessibilityDrop ask getButtonType from HomeActions (feature/home/HomeParts.kt: the menu's frame, TalkBack's Uninstall)
+    // not ported: supportsDrop (no drag and drop)
     // not ported: getAccessibilityAction (a drop target's action id)
     private const val CACHE_EXPIRE_TIMEOUT = 5000L
     private val mUninstallDisabledCache = ArrayMap<UserHandle, Boolean>(1)
@@ -302,6 +303,48 @@ object AppActions {
     fun onClickPrivateSpaceInstall(context: Context, user: UserHandle): Boolean {
         val sender = getAppMarketActivityIntent(context, context.packageName, user) ?: return false
         return startIntentSender(context, sender)
+    }
+
+    // SystemShortcut.UNINSTALL_APP, SystemShortcut.AppMarketActivityIntent and SystemApiWrapper.getAppMarketActivityIntent, below.
+    // not ported: AppMarketActivityIntent (in AppActions#updateInStore)
+    // not ported: createAccessibilityAction (platform: AccessibilityNodeInfo actions; TalkBack's actions are feature/home/HomeParts.kt#getSupportedActions)
+    // not ported: hasHandlerForAction (platform: AccessibilityNodeInfo actions)
+    // not ported: dismissTaskMenuView (platform: Quickstep's task menu)
+    // not ported: iconAndContentDescriptionFor (in feature/home/AppsPanel.kt#rememberAppPopup)
+    // not ported: iconAndLabelFor (in feature/home/AppsPanel.kt#rememberAppPopup)
+    // not ported: onClick (in feature/home/AppsPanel.kt#rememberAppPopup)
+
+    /**
+     * The menu's "Update in Store": the installer's page of [packageName] in [user], the sender of LauncherApps.getAppMarketActivityIntent
+     * ([getAppMarketActivityIntent]) started with the background start allowed, as SystemApiWrapper.getAppMarketActivityIntent builds it (the
+     * StartActivityParams' options, requireActivityResult false: [startIntentSender]). [storeRoot] opens Store's root when there is no sender or it
+     * fails. Answers whether something opened. The system answers null without the private space flags the model tests.
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/quickstep/src/com/android/launcher3/uioverrides/SystemApiWrapper.kt#getAppMarketActivityIntent)
+     */
+    fun updateInStore(context: Context, packageName: String, user: UserHandle, storeRoot: () -> Boolean): Boolean =
+        openAppMarket(getAppMarketActivityIntent(context, packageName, user), { startIntentSender(context, it) }, storeRoot)
+
+    /** [updateInStore] once the sender is asked: started by [start], else [storeRoot]. */
+    internal fun openAppMarket(sender: IntentSender?, start: (IntentSender) -> Boolean, storeRoot: () -> Boolean): Boolean {
+        if (sender != null && start(sender)) return true
+        return storeRoot()
+    }
+
+    /**
+     * SystemShortcut.UNINSTALL_APP, the factory of the menu's Uninstall row in the private space: null unless [item] is a private space app
+     * (`UserCache.getUserInfo(itemInfo.user).isPrivate()`) with an uninstall target ([getUninstallTarget], null for a system app); else the
+     * component the row uninstalls. The row's label is uninstall_private_system_shortcut_label, "Uninstall". Binder call: the model asks it in
+     * the long press's frame, on the main thread.
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/popup/SystemShortcut.java#UNINSTALL_APP)
+     */
+    @Suppress("FunctionName")
+    fun UNINSTALL_APP(context: Context, item: AppEntry): ComponentName? {
+        if (item.profile != ProfileKind.PRIVATE) {
+            // If app is not Private Space app.
+            return null
+        }
+        // If component name is null, don't show uninstall shortcut. System apps will have component name as null.
+        return getUninstallTarget(context, item)
     }
 
     /**

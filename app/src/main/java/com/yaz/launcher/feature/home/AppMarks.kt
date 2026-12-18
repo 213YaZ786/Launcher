@@ -48,12 +48,42 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.yaz.launcher.R
+import android.content.ComponentName
 import com.yaz.launcher.data.apps.AppEntry
+import com.yaz.launcher.data.apps.ComponentKey
 import com.yaz.launcher.data.apps.ProfileKind
 import com.yaz.launcher.data.notify.DotKey
 
 /** What the icons carry: the apps with a notification dot, and the packages with an update waiting in Store. */
-data class AppMarks(val dots: Set<DotKey> = emptySet(), val updates: Set<String> = emptySet(), val counts: Map<DotKey, Int> = emptyMap()) {
+data class AppMarks(
+    val dots: Set<DotKey> = emptySet(),
+    val updates: Set<String> = emptySet(),
+    val counts: Map<DotKey, Int> = emptyMap(),
+    /** PopupDataProvider.mDeepShortcutMap: the count of deep shortcuts of each activity (LauncherModel.deepShortcuts, setDeepShortcutMap). */
+    val shortcuts: Map<ComponentKey, Int> = emptyMap()
+) {
+    /**
+     * The number of deep shortcuts the menu of [info] has rows for: 0 unless [supportsDeepShortcuts], else the count of its activity in its profile.
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/popup/PopupDataProvider.java#getShortcutCountForItem)
+     * not ported: PopupDataProvider (the constructor: the marks are given by the screen)
+     * not ported: updateNotificationDots (in data/notify/NotificationDots)
+     * not ported: onNotificationPosted (in data/notify/NotificationDots)
+     * not ported: onNotificationRemoved (in data/notify/NotificationDots)
+     * not ported: onNotificationFullRefresh (in data/notify/NotificationDots)
+     * not ported: setDeepShortcutMap (in data/apps/LauncherModel#bindDeepShortcuts: the screen gives the map as [shortcuts])
+     * not ported: getDotInfoForItem (in AppMarks#getDotInfoForItem)
+     * not ported: dump (platform: no dumpsys)
+     */
+    fun getShortcutCountForItem(info: AppEntry): Int {
+        if (!supportsDeepShortcuts(info)) {
+            return 0
+        }
+        val component = ComponentName(info.packageName, info.className)
+
+        val count = shortcuts[component to info.user]
+        return count ?: 0
+    }
+
     /**
      * PopupDataProvider.getDotInfoForItem: no dot unless [supportsShortcuts]; else the dotInfo of the app in its profile
      * (mPackageUserToDotInfos.get(PackageUserKey.fromItemInfo(info))), here its notification count (DotInfo.getNotificationCount), null without one.
@@ -90,10 +120,22 @@ internal val DOT_SCALE_KEY = SemanticsPropertyKey<() -> Float>("DotScale")
  * an app; it is active when it is not disabled (a suspended package, a paused or locked profile): the model's isLoading (a promise icon) has no
  * counterpart here.
  * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/ShortcutUtil.java#supportsShortcuts)
- * not ported: supportsDeepShortcuts (WIDGETS_ENABLED; the menu's shortcuts are point 29's), getShortcutIdIfPinnedShortcut,
- * getPersonKeysIfPinnedShortcut, isPinnedShortcut (no pinned shortcut item here)
+ * not ported: getShortcutIdIfPinnedShortcut, getPersonKeysIfPinnedShortcut, isPinnedShortcut (no pinned shortcut item here)
  */
 fun supportsShortcuts(info: AppEntry): Boolean = isActive(info) && isApp(info)
+
+/**
+ * ShortcutUtil.supportsDeepShortcuts: "true when we should show deep shortcuts in shortcut menu for the item", an active app; WIDGETS_ENABLED is
+ * true in every build.
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/util/ShortcutUtil.java#supportsDeepShortcuts)
+ * not ported: supportsShortcuts (in AppMarks#supportsShortcuts)
+ * not ported: getShortcutIdIfPinnedShortcut (no pinned shortcut item here)
+ * not ported: getPersonKeysIfPinnedShortcut (no pinned shortcut item here)
+ * not ported: isActive (in AppMarks#isActive)
+ * not ported: isApp (in AppMarks#isApp)
+ * not ported: isPinnedShortcut (no pinned shortcut item here)
+ */
+fun supportsDeepShortcuts(info: AppEntry): Boolean = isActive(info) && isApp(info)
 
 private fun isActive(info: AppEntry): Boolean = !info.isDisabled()
 

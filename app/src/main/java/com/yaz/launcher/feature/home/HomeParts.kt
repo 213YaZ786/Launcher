@@ -51,6 +51,7 @@ import com.yaz.launcher.data.apps.AppEntry
 import com.yaz.launcher.supportsDarkText
 import com.yaz.launcher.data.apps.LaunchSource
 import com.yaz.launcher.data.apps.ProfileInfo
+import com.yaz.launcher.data.apps.ProfileKind
 import com.yaz.launcher.data.settings.IconShape
 import com.yaz.launcher.data.settings.PinnedActivity
 import com.yaz.launcher.ui.component.PillMenuState
@@ -175,10 +176,27 @@ internal fun AppEntry.applyContentDescription(): String {
  */
 @Composable
 internal fun supportsAccessibilityDrop(info: AppEntry, actions: HomeActions): Boolean {
-    val view = LocalContext.current.getSystemService(AccessibilityManager::class.java)
+    val accessibilityManager = LocalContext.current.getSystemService(AccessibilityManager::class.java)
+    // The state of the accessibility services is listened to as Compose's accessibility delegate does, registered while the cell is attached and
+    // removed when it leaves (registerAccessibilityListeners, onViewDetachedFromWindow's removeAccessibilityStateChangeListener and
+    // removeTouchExplorationStateChangeListener): a service switched on later gives the cells already composed their Uninstall action.
+    // (https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/AndroidComposeViewAccessibilityDelegateCompat.android.kt#enabledStateListener)
+    var enabled by remember { mutableStateOf(accessibilityManager?.isEnabled == true) }
+    DisposableEffect(accessibilityManager) {
+        if (accessibilityManager == null) return@DisposableEffect onDispose { }
+        enabled = accessibilityManager.isEnabled
+        val enabledStateListener = AccessibilityManager.AccessibilityStateChangeListener { enabled = accessibilityManager.isEnabled }
+        val touchExplorationStateListener = AccessibilityManager.TouchExplorationStateChangeListener { enabled = accessibilityManager.isEnabled }
+        accessibilityManager.addAccessibilityStateChangeListener(enabledStateListener)
+        accessibilityManager.addTouchExplorationStateChangeListener(touchExplorationStateListener)
+        onDispose {
+            accessibilityManager.removeAccessibilityStateChangeListener(enabledStateListener)
+            accessibilityManager.removeTouchExplorationStateChangeListener(touchExplorationStateListener)
+        }
+    }
     var buttonType by remember(info) { mutableIntStateOf(AppActions.INVALID) }
-    LaunchedEffect(info, view) {
-        if (view?.isEnabled == true) buttonType = actions.getButtonType(info)
+    LaunchedEffect(info, enabled) {
+        if (enabled) buttonType = actions.getButtonType(info)
     }
     return buttonType != AppActions.INVALID
 }
@@ -364,6 +382,18 @@ data class HomeActions(
      * Off the main thread.
      */
     val getButtonType: suspend (AppEntry) -> Int = { AppActions.UNINSTALL },
+    /**
+     * SecondaryDropTarget.setupItemInfo's `getButtonType(info, getViewUnderDrag(info))`, which the model asks on the main thread when a drag starts:
+     * here in the long press's frame, so the menu's Uninstall row is there when the menu opens (the user's restrictions are cached 5 seconds in
+     * [AppActions.getButtonType]).
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/SecondaryDropTarget.java#L134-L138)
+     */
+    val setupItemInfo: (AppEntry) -> Int = { AppActions.UNINSTALL },
+    /**
+     * Whether a private space app has the menu's Uninstall row: SystemShortcut.UNINSTALL_APP ([AppActions.UNINSTALL_APP]), asked in the frame.
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/popup/SystemShortcut.java#L353-L374)
+     */
+    val uninstallApp: (AppEntry) -> Boolean = { it.profile == ProfileKind.PRIVATE },
     /** The shortcuts of an app for its long press menu: empty unless this is the default home. Off the main thread. */
     val shortcuts: suspend (AppEntry) -> List<ShortcutInfo> = { emptyList() },
     /**
@@ -375,6 +405,12 @@ data class HomeActions(
     val removeFromRecents: (AppEntry) -> Unit = {},
     /** Opens Store (the menu item of an app with an update waiting). */
     val openStore: () -> Unit = {},
+    /**
+     * The menu's "Update in Store": the installer's page of the app through LauncherApps.getAppMarketActivityIntent, Store's root when it has none
+     * ([AppActions.updateInStore]).
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/quickstep/src/com/android/launcher3/uioverrides/SystemApiWrapper.kt#L99-L121)
+     */
+    val openAppMarket: (AppEntry) -> Unit = { openStore() },
     val allowUsage: () -> Unit = {},
     /** Opens the Settings screen (the Apps panel's last row, or the menu of a long press on the wallpaper). */
     val openSettings: () -> Unit = {},
@@ -434,3 +470,10 @@ internal fun HomeSystemBars(hasScrim: Boolean, isMainColorDark: Boolean) {
 // A pinned activity with the app it belongs to, whose icon its cell shows: ActivityManager's shortcut is the activity's own
 // icon and label (https://github.com/sdex/ActivityManager/blob/main/app/src/main/java/com/sdex/activityrunner/shortcut/ShortcutManager.kt).
 class PinnedRow(val pin: PinnedActivity, val app: AppEntry)
+
+/**
+ * The keys of the cells the open panel lists now (the Apps panel's pinned, apps and profiles' apps; Recents' shown icons), null where there is no list.
+ * A menu whose app's key is not in it is dismissed, as PopupContainerWithArrow.dismissInvalidPopup does for an icon no longer attached
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/popup/PopupContainerWithArrow.java#L607-L616).
+ */
+val LocalListedKeys = compositionLocalOf<Set<String>?> { null }

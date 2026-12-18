@@ -7,8 +7,8 @@ package com.yaz.launcher.feature.home
 // - An icon swiped up leaves the list: iOS 4's recents bar closed an app's icon with a gesture, and Compose's anchored draggable
 //   (https://developer.android.com/develop/ui/compose/touch-input/pointer-input/drag-swipe-fling, "Anchored draggable") gives each icon
 //   its own vertical state, two anchors, the icon following the finger and fading as it goes.
-// - The long press is the panes kit's PillMenu (SMS's message menu): Remove from list, Hide (Trebuchet's hidden apps, same as the apps panel), Force stop (Android's App info, where the
-//   button is; no app can stop another).
+// - The long press is the app's one menu (AppsPanel's AppCell: its shortcuts, App info, Hide, Uninstall where allowed) with Remove from this list
+//   added; no Force stop (no app can stop another).
 // - Without usage access, the "dead end handled" rule: a short title and the button that opens Android's usage access page.
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.AnchoredDraggableState
@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -137,16 +138,20 @@ fun RecentsPanel(
                     // https://developer.android.com/develop/ui/compose/lists#item-animations
                     // https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/lazy/layout/LazyLayoutItemAnimator.kt#startPlacementAnimationsIfNeeded
                     // (any change of an item's offset is animated, the arrangement's included)
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(columns),
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = SIDE, end = SIDE, top = TOP, bottom = BOTTOM),
-                        verticalArrangement = Arrangement.Center,
-                        userScrollEnabled = false
-                    ) {
-                        items(shown, key = { entry -> entry.listKey() }) { entry ->
-                            Box(animateAlphaOfIcons().fillMaxWidth().heightIn(min = rowHeight), contentAlignment = Alignment.TopCenter) {
-                                RecentCell(entry, iconSize, actions, Modifier.fillMaxWidth())
+                    // The icons listed now: a menu whose app leaves them is dismissed (PopupContainerWithArrow.dismissInvalidPopup).
+                    val listed = remember(shown) { shown.map { it.listKey() }.toSet() }
+                    CompositionLocalProvider(LocalListedKeys provides listed) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = SIDE, end = SIDE, top = TOP, bottom = BOTTOM),
+                            verticalArrangement = Arrangement.Center,
+                            userScrollEnabled = false
+                        ) {
+                            items(shown, key = { entry -> entry.listKey() }) { entry ->
+                                Box(animateAlphaOfIcons().fillMaxWidth().heightIn(min = rowHeight), contentAlignment = Alignment.TopCenter) {
+                                    RecentCell(entry, iconSize, actions, Modifier.fillMaxWidth())
+                                }
                             }
                         }
                     }
@@ -164,9 +169,6 @@ fun RecentsPanel(
 @Composable
 private fun RecentCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, modifier: Modifier = Modifier) {
     val haptics = rememberHaptics()
-    val menu = rememberPillMenu()
-    CloseOnHome(menu)
-    val launchSource = rememberLaunchSource()
     // BubbleTextView.applyLabel: the label TalkBack reads (the profile named, "Disabled ..." for a suspended app); the text drawn stays the label.
     val description = entry.applyContentDescription()
     val drag = remember { AnchoredDraggableState(Dismiss.REST) }
@@ -181,52 +183,23 @@ private fun RecentCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, modi
             actions.removeFromRecents(entry)
         }
     }
-    val options = stringResource(R.string.menu_options)
     val remove = stringResource(R.string.menu_remove_recent)
-    val stop = stringResource(R.string.menu_force_stop)
-    val hide = stringResource(R.string.menu_hide)
-    val updateInStore = stringResource(R.string.menu_update_in_store)
-    val items = listOfNotNull(
-        PillItem(AppIcons.Close, remove, PillMotion.DROP) { actions.removeFromRecents(entry) },
-        if (LocalAppMarks.current.update(entry)) PillItem(AppIcons.ArrowCircleUp, updateInStore, PillMotion.BOUNCE) { actions.openStore() } else null,
-        PillItem(PanelIcons.VisibilityOff, hide, PillMotion.WIGGLE) { actions.hide(entry) },
-        PillItem(AppIcons.Warning, stop, PillMotion.WIGGLE, danger = true) { actions.appInfo(entry, launchSource.getActivityLaunchOptions()) }
-    )
-    val press = rememberIconPress()
-    // LauncherAccessibilityDelegate.getSupportedActions: the cell's custom actions (point 32).
-    val supportedActions = getSupportedActions(entry, entry, actions) { menu.open() }
-    Box(
+    // The app's one menu (AppsPanel's AppCell, as the model has one menu for an icon wherever it shows), with "Remove from this list" added, never red:
+    // it removes nothing from the phone, and no Force stop (no app can stop another). The cell drags up to leave the list.
+    AppCell(
+        entry, iconSize, actions,
         modifier
             .onSizeChanged { height = it.height }
             .graphicsLayer {
                 val offset = drag.offsetOrZero()
                 translationY = offset
                 alpha = if (height > 0) (1f + offset / height).coerceIn(0f, 1f) else 1f
-            }
-            .then(menu.tracker)
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxWidth()
-                .anchoredDraggable(drag, Orientation.Vertical)
-                .then(launchSource.cell)
-                // The long click's label for TalkBack, as BubbleTextView.onInitializeAccessibilityNodeInfo gives an app's one; the action is
-                // iconClickable's, with no click label as BubbleTextView sets none (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/BubbleTextView.java#L535-L545).
-                .semantics { contentDescription = description; onLongClick(label = options, action = null) }
-                .then(supportedActions)
-                .iconClickable(press, onLongClick = menu::open, onClick = { actions.launchFrom(entry, launchSource.getActivityLaunchOptions()) })
-                .padding(horizontal = CELL_SIDE, vertical = CELL_PAD)
-        ) {
-            AppIcon(entry, iconSize, launchSource.iconBounds.then(menu.iconBounds).then(press.icon), forceHideDot = menu.shown && !menu.leaving)
-            // BubbleTextView.applyLabel / the label's two lines (android:maxLines="2"): AppsPanel's CellLabel, the same label as the Apps panel's cell, so a long name
-            // never makes the row taller than rowHeight
-            // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/BubbleTextView.java#applyLabel).
-            CellLabel(entry.label)
-        }
-        // A home screen's menu: beside the icon, which stays (Trebuchet's PopupContainerWithArrow); its rows are known before it opens.
-        PillMenu(menu, items, placement = PillPlacement.BESIDE)
-    }
+            },
+        description = description,
+        column = Modifier.anchoredDraggable(drag, Orientation.Vertical),
+        deepShortcut = stringResource(R.string.menu_options),
+        extra = listOf(PillItem(AppIcons.Close, remove, PillMotion.DROP) { actions.removeFromRecents(entry) })
+    )
 }
 
 private val SIDE = 8.dp

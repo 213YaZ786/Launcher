@@ -846,13 +846,13 @@ class LauncherScreenshotTest {
             shortcut("converter", "Converter"),
             shortcut("currencies", "Convert currencies at today's exchange rates")
         )
-        val actions = HomeActions(shortcuts = { shortcuts }, getButtonType = { AppActions.UNINSTALL })
+        val actions = HomeActions(shortcuts = { shortcuts }, setupItemInfo = { AppActions.UNINSTALL })
         captureMultiDevice("menu_app", window = true, interact = { longPress(hasContentDescription("Calculator"), "Shortcut Menu") }) {
-            HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT)
+            HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT, marks = Fixtures.fourShortcuts)
         }
     }
 
-    // A recent's: Remove from list, Hide, then Force stop in red; the cell found by its own "Options" long press (the Apps panel holds the app too).
+    // A recent's: Remove from this list, then the app's rows (Activities, App info, Hide, Uninstall in red); the cell found by its own "Options" long press (the Apps panel holds the app too).
     @Test
     fun recentMenu() = captureMultiDevice("menu_recent", window = true, interact = {
         longPress(hasContentDescription(Fixtures.full.recents.first().label), "Options")
@@ -911,11 +911,11 @@ class LauncherScreenshotTest {
             shortcut("converter", "Converter"),
             shortcut("currencies", "Convert currencies at today's exchange rates")
         )
-        val actions = HomeActions(shortcuts = { shortcuts }, getButtonType = { AppActions.UNINSTALL })
+        val actions = HomeActions(shortcuts = { shortcuts }, setupItemInfo = { AppActions.UNINSTALL })
         captureBeside(screenshotName, interact = { fontScale ->
             longPress(hasContentDescription(if (fontScale > 1f) doubleSize else fullSize), "Shortcut Menu")
         }) {
-            HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT)
+            HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT, marks = Fixtures.fourShortcuts)
         }
     }
 
@@ -950,28 +950,24 @@ class LauncherScreenshotTest {
         HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions())
     }
 
-    // The app's menu filled before it shows (point 13; PopupContainerWithArrow.populateAndShowRows adds every row before show()): nothing opens
-    // while the shortcuts or Uninstall's button type are still asked; once both answer it opens with every row, and none is added after. Drawn
-    // in MainActivity's frame (showApp), through HomeContent.
+    // The app's menu in the long press's frame (point 29; PopupContainerWithArrow.showForIcon counts the deep shortcut rows and builds the others
+    // at once): it opens with Activities, App info, Hide and Uninstall while the shortcuts are still asked, and the shortcuts fill their rows
+    // after (PopupPopulator.createUpdateRunnable), none is added to the others. Drawn in MainActivity's frame (showApp), through HomeContent.
     @Test
     fun appMenuOpensFilled() {
         val shortcutsAnswer = CompletableDeferred<List<ShortcutInfo>>()
-        val buttonTypeAnswer = CompletableDeferred<Int>()
-        val actions = HomeActions(shortcuts = { shortcutsAnswer.await() }, getButtonType = { buttonTypeAnswer.await() })
+        val actions = HomeActions(shortcuts = { shortcutsAnswer.await() }, setupItemInfo = { AppActions.UNINSTALL })
         RuntimeEnvironment.setQualifiers(devices.first().second)
         setTheme(darkMode = false)
         showApp(Host.MAIN, pictures++) {
-            HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT)
+            HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT, marks = Fixtures.fourShortcuts)
         }
         val rows = listOf("Scientific", "History", "Activities", "App info", "Hide", "Uninstall")
         fun shown() = rows.filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
         longPress(hasContentDescription("Calculator"), "Shortcut Menu")
         compose.waitForIdle()
-        org.junit.Assert.assertEquals(emptyList<String>(), shown())
+        org.junit.Assert.assertEquals(listOf("Activities", "App info", "Hide", "Uninstall"), shown())
         shortcutsAnswer.complete(listOf(shortcut("scientific", "Scientific"), shortcut("history", "History")))
-        compose.waitForIdle()
-        org.junit.Assert.assertEquals(emptyList<String>(), shown())
-        buttonTypeAnswer.complete(AppActions.UNINSTALL)
         compose.waitForIdle()
         org.junit.Assert.assertEquals(rows, shown())
         compose.mainClock.advanceTimeBy(1_000L)
@@ -1123,9 +1119,11 @@ class LauncherScreenshotTest {
             shortcut("converter", "Converter"),
             shortcut("currencies", "Convert currencies at today's exchange rates")
         )
-        val actions = HomeActions(shortcuts = { shortcuts }, getButtonType = { AppActions.UNINSTALL })
+        val actions = HomeActions(shortcuts = { shortcuts }, setupItemInfo = { AppActions.UNINSTALL })
         recordVideo {
-            showApp(Host.MAIN, pictures++) { HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT) }
+            showApp(Host.MAIN, pictures++) {
+                HomeContent(Fixtures.full.copy(recents = emptyList()), ThemeMode.SYSTEM, actions, initial = Panel.RIGHT, marks = Fixtures.fourShortcuts)
+            }
             delay(1_000)
             longPress(hasContentDescription("Camera"), "Shortcut Menu")
             frames("menu_app_beside_open", menuTimes)

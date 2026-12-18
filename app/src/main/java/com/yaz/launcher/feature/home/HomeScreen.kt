@@ -191,6 +191,7 @@ fun HomeScreen(
     val dots by model.dots.collectAsState()
     val dotCounts by model.dotCounts.collectAsState()
     val updates by model.updates.collectAsState()
+    val deepShortcuts by model.deepShortcuts.collectAsState()
     val settings by store.settings.collectAsState()
     val context = LocalContext.current
     val haptics = rememberHaptics()
@@ -209,6 +210,9 @@ fun HomeScreen(
             appInfo = { entry, source -> if (!AppActions.appInfo(context, ComponentName(entry.packageName, entry.className), entry.user, source)) haptics.reject() },
             uninstall = { entry -> if (!AppActions.uninstall(context, ComponentName(entry.packageName, entry.className), entry.user)) haptics.reject() },
             getButtonType = { entry -> withContext(Dispatchers.IO) { AppActions.getButtonType(context, entry) } },
+            // The menu's frame asks on the main thread, as SecondaryDropTarget.setupItemInfo and SystemShortcut.UNINSTALL_APP do.
+            setupItemInfo = { entry -> AppActions.getButtonType(context, entry) },
+            uninstallApp = { entry -> AppActions.UNINSTALL_APP(context, entry) != null },
             shortcuts = { entry ->
                 withContext(Dispatchers.IO) {
                     // Android hands the shortcuts to the default home app only: elsewhere none, without an error.
@@ -222,6 +226,8 @@ fun HomeScreen(
             startShortcut = { shortcut, source -> if (!AppShortcuts.start(context, shortcut, source)) haptics.reject() },
             removeFromRecents = { entry -> model.removeFromRecents(entry.packageName) },
             openStore = { if (!StoreMarks.open(context)) haptics.reject() },
+            // The installer's page of the app, Store's root when it has none.
+            openAppMarket = { entry -> if (!AppActions.updateInStore(context, entry.packageName, entry.user) { StoreMarks.open(context) }) haptics.reject() },
             allowUsage = {
                 // The app's own page of Android's usage access (Android 10 and later), else the list.
                 val own = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:" + context.packageName))
@@ -293,7 +299,7 @@ fun HomeScreen(
     val layout = PanelLayout(left = settings.swipeRight, right = settings.swipeLeft, bottom = settings.swipeUp)
     HomeContent(
         state, settings.themeMode, actions, panelOpacity = settings.panelOpacity, iconShape = settings.iconShape, themedIcons = settings.themedIcons,
-        edgeTabs = settings.edgeTabs, marks = AppMarks(dots, updates, dotCounts), pinned = pinned, layout = layout, homeSignal = homeSignal, homeAnimated = homeAnimated,
+        edgeTabs = settings.edgeTabs, marks = AppMarks(dots, updates, dotCounts, deepShortcuts), pinned = pinned, layout = layout, homeSignal = homeSignal, homeAnimated = homeAnimated,
         screenOffSignal = screenOffSignal, swipeDown = settings.swipeDown, dateMode = settings.dateMode,
         appsTab = appsTab, onAppsTabShown = onAppsTabShown
     )
@@ -512,6 +518,7 @@ fun HomeContent(
             appInfo = { entry, source -> actions.appInfo(entry, source); close() },
             startShortcut = { shortcut, source -> actions.startShortcut(shortcut, source); close() },
             openStore = { actions.openStore(); close() },
+            openAppMarket = { actions.openAppMarket(it); close() },
             openActivities = { actions.openActivities(it); close() },
             launchPinned = { pin, source -> actions.launchPinned(pin, source); close() },
             openPackage = { actions.openPackage(it); close() }
