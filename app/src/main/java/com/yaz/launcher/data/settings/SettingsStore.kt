@@ -97,7 +97,14 @@ data class Settings(
     /** The status bar hidden on the home screen: the panels' header replaces it (the Settings and the guide screens show it again). */
     val hideStatusBar: Boolean = true,
     /** The date in the panels' header. */
-    val dateMode: DateMode = DateMode.BOTH
+    val dateMode: DateMode = DateMode.BOTH,
+    /**
+     * Whether the home turns with the phone: the model's pref_allowRotation
+     * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/res/xml/launcher_preferences.xml#pref_allowRotation),
+     * persistent, its defaultValue RotationHelper.getAllowRotationDefaultValue. Null while the user has not chosen: the default is read from the display
+     * (off under 600 dp, on from it), so a phone that becomes a tablet follows it.
+     */
+    val allowRotation: Boolean? = null
 ) {
     // One action per gesture, read by gesture: Kvaesitso's GestureSettings (swipeLeft, swipeRight, swipeUp, each its own action)
     // https://github.com/MM2-0/Kvaesitso/blob/main/core/preferences/src/main/java/de/mm20/launcher2/preferences/ui/GestureSettings.kt

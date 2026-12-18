@@ -81,6 +81,8 @@
     <string name="settings_swipe_down_notifications">Notifications</string>
     <string name="settings_hide_status_bar">Hide status bar</string>
     <string name="settings_hide_status_bar_summary">The time and battery show in the panels</string>
+    <string name="settings_rotation">Rotation</string>
+    <string name="settings_rotation_summary">The home screen turns with the phone</string>
     <string name="settings_date">Date</string>
     <string name="settings_date_summary">The calendar shown at the top while a panel is open</string>
     <string name="settings_date_hijri">Hijri</string>

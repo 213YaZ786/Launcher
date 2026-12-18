@@ -11,7 +11,16 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Bundle
+import android.view.WindowManager
+import androidx.lifecycle.lifecycleScope
+import com.yaz.launcher.data.settings.SettingsStore
+import com.yaz.launcher.feature.home.RotationHelper
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -44,6 +53,10 @@ private const val ACTION_SHOW_WORK_APPS = "android.intent.action.SHOW_WORK_APPS"
 class MainActivity : ComponentActivity() {
 
     private val model: LauncherModel by inject()
+    private val store: SettingsStore by inject()
+
+    // Launcher.mRotationHelper = new RotationHelper(this): the home's orientation (point 20).
+    private val rotationHelper = RotationHelper(this) { store.current.allowRotation }
 
     // How many times Home was pressed while the app was running; a state, so the screens that read it react (Compose state,
     // https://developer.android.com/develop/ui/compose/state).
@@ -53,7 +66,8 @@ class MainActivity : ComponentActivity() {
     private var screenOffSignal by mutableIntStateOf(0)
 
     // Whether the screens may animate the last Home press: Trebuchet's alreadyOnHome, false when the system brings the home to the front.
-    private var homeAnimated by mutableStateOf(true)
+    internal var homeAnimated by mutableStateOf(true)
+        private set
 
     // The apps asked for by an intent (ACTION_ALL_APPS, ACTION_SHOW_WORK_APPS) and not yet answered by the home screen: the request opens the
     // panel (the home screen clears it).
@@ -70,6 +84,18 @@ class MainActivity : ComponentActivity() {
                 else -> Unit
             }
         })
+        // Launcher.onCreate: getWindow().setSoftInputMode(LayoutParams.SOFT_INPUT_ADJUST_NOTHING), after mRotationHelper.initialize(); the manifest's
+        // adjustPan is the starting value, the window keeps nothing shifted by a keyboard (the home has no field).
+        // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#onCreate
+        // not ported: the rest of onCreate (workspace, drag layer, overlays, widget host, plugins: none of them exist here)
+        mOldConfig.setTo(resources.configuration)
+        mOldRotation = ContextCompat.getDisplayOrDefault(this).rotation
+        rotationHelper.initialize()
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        // The preference changes in Settings, another activity: LauncherPrefs' listener, here the settings flow, followed while the activity exists.
+        lifecycleScope.launch {
+            store.settings.map { it.allowRotation }.distinctUntilChanged().collect { rotationHelper.onPrefChanged() }
+        }
         screenOnTracker = ScreenOnTracker(this, ::onScreenOnChanged)
         // Launcher.getSystemUiController and Themes.getActivityThemeRes: the wallpaper's hints and the controller of the bars' icons, which the
         // home screen reads through composition locals.
@@ -89,7 +115,39 @@ class MainActivity : ComponentActivity() {
     // WallpaperColorHints.get(context), closed with the activity (its listener lives from onCreate to onDestroy).
     private var wallpaperColorHints: WallpaperColorHints? = null
 
+    // StatefulActivity's mOldConfig and mOldRotation.
+    private val mOldConfig = Configuration()
+    private var mOldRotation = 0
+
+    // The configuration changes the manifest lists reach the activity here.
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/statemanager/StatefulActivity.java#onConfigurationChanged
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        handleConfigurationChanged(newConfig)
+        super.onConfigurationChanged(newConfig)
+    }
+
+    // Handles configuration change when system calls onConfigurationChanged, or on other situations that configuration might change.
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/statemanager/StatefulActivity.java#handleConfigurationChanged
+    // The rotation is the display's (WindowManagerProxy.getRotation).
+    private fun handleConfigurationChanged(newConfig: Configuration) {
+        val diff = newConfig.diff(mOldConfig)
+        val rotation = ContextCompat.getDisplayOrDefault(this).rotation
+        if ((diff and (ActivityInfo.CONFIG_ORIENTATION or ActivityInfo.CONFIG_SCREEN_SIZE)) != 0 || rotation != mOldRotation) {
+            onHandleConfigurationChanged()
+        }
+
+        mOldConfig.setTo(newConfig)
+        mOldRotation = rotation
+    }
+
+    // Logic for when device configuration changes (rotation, screen size change, multi-window, etc.): the RotationHelper reads the display again
+    // (Launcher.onHandleConfigurationChanged's other work, the device profile, the workspace and the popups, has no counterpart here).
+    private fun onHandleConfigurationChanged() {
+        rotationHelper.onDisplayInfoChanged()
+    }
+
     override fun onDestroy() {
+        rotationHelper.destroy()
         screenOnTracker?.close()
         screenOnTracker = null
         wallpaperColorHints?.close()
@@ -97,38 +155,47 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    // Launcher.onScreenOnChanged: "Reset AllApps to its initial state": when the screen goes off, goToState(NORMAL) on the Launcher activity only
-    // (its Settings is another activity, untouched). The panels close at once, nobody sees them close, and every open menu closes: a count of its
-    // own, read by HomeScreen only (LauncherApp passes it through and never reads it)
-    // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/Launcher.java#L2144-L2153).
+    // Launcher.onScreenOnChanged, the model's mScreenOffReceiver: "Reset AllApps to its initial state": when the screen goes off, goToState(NORMAL)
+    // on the Launcher activity only (its Settings is another activity, untouched). The panels go to rest at once, nobody sees them close; the open
+    // menus are left (it closes no floating view): a count of its own, read by HomeScreen only (LauncherApp passes it through and never reads it)
+    // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#onScreenOnChanged).
+    // not ported: mPendingRequestArgs (no multi-step drop) and onUiChangedWhileSleeping (no widget or workspace state to settle)
     private fun onScreenOnChanged(isOn: Boolean) {
         if (!isOn) {
             screenOffSignal++
         }
     }
 
-    // The Home button or gesture brings an ACTION_MAIN + CATEGORY_HOME intent to the running home (singleTask). Trebuchet's Launcher.onNewIntent
-    // does the same on ACTION_MAIN: it closes every open floating view and goes back to the NORMAL state, the bare home
-    // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/Launcher.java). Here the count
-    // goes up and HomeScreen closes its panel; Settings, another activity, stays in its own task.
-    // Trebuchet's rule in the same method: alreadyOnHome = mHasFocus && (intent.getFlags() & FLAG_ACTIVITY_BROUGHT_TO_FRONT) != FLAG_ACTIVITY_BROUGHT_TO_FRONT;
-    // the state change and the closing views animate only then (goToState(NORMAL, alreadyOnHome)), otherwise they are instant, the system
-    // animating the way home itself. mHasFocus is the window's focus, hasWindowFocus() here.
-    // The same method takes two more intents: ACTION_ALL_APPS shows the apps (showAllAppsFromIntent(alreadyOnHome)) and ACTION_SHOW_WORK_APPS
+    // StatefulActivity.isStarted: between onStart and onStop.
+    private fun isStarted(): Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+    // StatefulActivity.shouldAnimateStateChange: "return !isForceInvisible() && isStarted()".
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/statemanager/StatefulActivity.java#shouldAnimateStateChange
+    // not ported: isForceInvisible (the model hides the home while its recents animation runs; nothing here does)
+    private fun shouldAnimateStateChange(): Boolean = isStarted()
+
+    // The Home button or gesture brings an ACTION_MAIN + CATEGORY_HOME intent to the running home (singleTask). The model's Launcher.onNewIntent
+    // does the same on ACTION_MAIN: it closes every open floating view (closeAllOpenViewsExcept(this, isStarted(), TYPE_LISTENER)) and goes back to
+    // the NORMAL state, the bare home (goToState(NORMAL, mStateManager.shouldAnimateStateChange())). Here the count goes up and HomeScreen closes its
+    // panel and its menus; Settings, another activity, stays in its own task. 23.0's rule for that animation is isStarted, not the window's focus
+    // (22.2's alreadyOnHome): a menu open (its dialog has the focus) still sees the panel close animated, and a Home brought from another app, the
+    // activity not yet started, is instant, the system animating the way home itself.
+    // alreadyOnHome = hasWindowFocus() && (intent.getFlags() & FLAG_ACTIVITY_BROUGHT_TO_FRONT) != FLAG_ACTIVITY_BROUGHT_TO_FRONT stays the rule of the
+    // two more intents the same method takes: ACTION_ALL_APPS shows the apps (showAllAppsFromIntent(alreadyOnHome)) and ACTION_SHOW_WORK_APPS
     // shows them on the work tab (showAllAppsWithSelectedTabFromIntent(alreadyOnHome, WORK)); both close what is open first and animate only
-    // when already on home, like the Home press. Here the tab is the work profile's tile, scrolled to by the Apps panel.
-    // (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/Launcher.java#showAllAppsFromIntent)
+    // when already on home. Here the tab is the work profile's tile, scrolled to by the Apps panel.
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#onNewIntent
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val alreadyOnHome = hasWindowFocus() && (intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT) != Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT
-        // boolean isActionMain = Intent.ACTION_MAIN.equals(intent.getAction()): any ACTION_MAIN is the Home press, no category tested, so our own
-        // launcher entry (MAIN + LAUNCHER) closes the open panel too.
+        // boolean isActionMain = Intent.ACTION_MAIN.equals(intent.getAction()): any ACTION_MAIN is the Home press, no category tested.
         // not ported: shouldMoveToDefaultScreen and mWorkspace.moveToDefaultScreen (no workspace pages), ACTIVITY_TRACKER.handleNewIntent (no
-        // other activity tracker), handleSplitAnimationGoingToHome, mOverlayManager.hideOverlay and handleGestureContract (no split, overlay or
-        // gesture contract here), INTENT_ACTION_ALL_APPS_TOGGLE and toggleAllAppsSearch (no typed search)
+        // other activity tracker), mAppsView.reset (the Apps panel is left where it is: closed panels stay composed), handleSplitAnimationGoingToHome,
+        // mOverlayManager.hideOverlay and handleGestureContract (no split, overlay or gesture contract here), INTENT_ACTION_ALL_APPS_TOGGLE and
+        // toggleAllApps (no typed search)
         val isActionMain = Intent.ACTION_MAIN == intent.action
         if (isActionMain) {
-            homeAnimated = alreadyOnHome
+            homeAnimated = shouldAnimateStateChange()
             homeSignal++
         } else if (intent.action == Intent.ACTION_ALL_APPS) {
             homeAnimated = alreadyOnHome

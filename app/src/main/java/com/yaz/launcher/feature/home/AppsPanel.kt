@@ -668,9 +668,9 @@ private fun AppCell(entry: AppEntry, iconSize: Dp, actions: HomeActions, seen: M
     // SecondaryDropTarget.getButtonType: Uninstall is offered only when it answers UNINSTALL (no user restriction, not the private space, not a
     // system app, an uninstall target); asked with the shortcuts before the menu opens, off the main thread.
     var buttonType by remember { mutableIntStateOf(AppActions.INVALID) }
-    // The long press's fill, dropped when Home is pressed or the screen turns off before the menu opens (CloseOnHome's signals).
+    // The long press's fill, dropped when Home is pressed before the menu opens (CloseOnHome's signal; the screen turning off leaves a menu).
     var populating by remember { mutableStateOf<Job?>(null) }
-    LaunchedEffect(LocalHomeSignal.current, LocalScreenOffSignal.current) { populating?.cancel() }
+    LaunchedEffect(LocalHomeSignal.current) { populating?.cancel() }
     val deepShortcut = stringResource(R.string.action_deep_shortcut)
     val info = stringResource(R.string.menu_app_info)
     val uninstall = stringResource(R.string.menu_uninstall)

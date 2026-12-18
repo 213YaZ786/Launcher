@@ -13,6 +13,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.hasStateDescription
@@ -207,6 +209,46 @@ class SettingsBothWaysTest {
         tap("Update by itself")
         assertFalse(StoreLink.selfUpdates(context))
         assertTrue(says("Update by itself", "Off"))
+    }
+
+    // Rotation (the model's pref_allowRotation,
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/res/xml/launcher_preferences.xml#pref_allowRotation),
+    // on a phone (its default off): the tile switches the setting on and off, shown as the tile's state.
+    @Test
+    fun rotationTileBothWaysWhereTheDefaultIsOff() {
+        compose.activity.setContent {
+            val settings by store.settings.collectAsState()
+            AppTheme(darkTheme = false, dynamicColor = false) {
+                SettingsContent(
+                    settings = settings, rotationDefault = false,
+                    onRotation = { on -> store.update { it.copy(allowRotation = on) } }
+                )
+            }
+        }
+        compose.waitForIdle()
+        tap("Layout")
+        assertEquals(null, store.current.allowRotation)
+        assertTrue(says("Rotation", "Off"))
+        tap("Rotation")
+        assertEquals(true, store.current.allowRotation)
+        assertTrue(says("Rotation", "On"))
+        tap("Rotation")
+        assertEquals(false, store.current.allowRotation)
+        assertTrue(says("Rotation", "Off"))
+    }
+
+    // Where the default is on (a tablet), the tile is not shown: the display decides, the screen here is the tablet's.
+    @Test
+    fun rotationTileAbsentOnATablet() {
+        settingsPage("Layout")
+        assertFalse(shows("Rotation"))
+        compose.activity.setContent {
+            AppTheme(darkTheme = false, dynamicColor = false) { SettingsContent(settings = Settings(), rotationDefault = true) }
+        }
+        compose.waitForIdle()
+        tap("Layout")
+        assertFalse(shows("Rotation"))
+        assertTrue(shows("Hidden apps"))
     }
 
     // Hidden apps' value is their count: None, 1 app, N apps.

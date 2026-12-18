@@ -83,6 +83,7 @@ import com.yaz.launcher.data.settings.Settings
 import com.yaz.launcher.data.settings.SettingsStore
 import com.yaz.launcher.data.settings.Swipe
 import com.yaz.launcher.data.settings.ThemeMode
+import com.yaz.launcher.feature.home.RotationHelper
 import com.yaz.launcher.feature.setup.rememberSetupTiles
 import com.yaz.launcher.navigation.LocalReadableInset
 import com.yaz.launcher.navigation.WidthClass
@@ -180,6 +181,7 @@ fun SettingsScreen(onGuide: () -> Unit, onHidden: () -> Unit) {
         onSwipeDown = { action -> store.update { it.copy(swipeDown = action) } },
         onHideStatusBar = { on -> store.update { it.copy(hideStatusBar = on) } },
         onDateMode = { mode -> store.update { it.copy(dateMode = mode) } },
+        onRotation = { on -> store.update { it.copy(allowRotation = on) } },
         onUpdates = { mode -> store.update { it.copy(updates = mode) } },
         onHidden = onHidden,
         onGuide = onGuide
@@ -210,7 +212,10 @@ fun SettingsContent(
     onHidden: () -> Unit = {},
     onGuide: () -> Unit = {},
     guideValue: String = "",
-    hiddenCount: Int = 0
+    hiddenCount: Int = 0,
+    onRotation: (Boolean) -> Unit = {},
+    /** RotationHelper.getAllowRotationDefaultValue: the Rotation tile is shown only where it is off (under 600 dp), a tablet always turns. */
+    rotationDefault: Boolean = RotationHelper.getAllowRotationDefaultValue(LocalContext.current)
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -269,6 +274,7 @@ fun SettingsContent(
     val swipeDown = stringResource(R.string.settings_swipe_down)
     val hideBar = stringResource(R.string.settings_hide_status_bar)
     val date = stringResource(R.string.settings_date)
+    val rotation = stringResource(R.string.settings_rotation)
     val hidden = stringResource(R.string.settings_hidden)
     // Frontr's mutedCount: "None", else the count in words.
     val hiddenValue = if (hiddenCount == 0) stringResource(R.string.settings_hidden_none)
@@ -358,6 +364,15 @@ fun SettingsContent(
                 value = swipeDownLabel(settings.swipeDown), summary = stringResource(R.string.settings_swipe_down_summary),
                 onClick = { dialog = OpenDialog.SWIPE_DOWN }
             ),
+            // The model's pref_allowRotation switch
+            // (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/res/xml/launcher_preferences.xml#pref_allowRotation), shown only where its default is off: a tablet turns whatever it says.
+        ) + (if (rotationDefault) emptyList() else listOf(
+            SettingsSwitchTile(
+                id = "rotation", name = rotation, title = rotation, icon = SettingsIcons.ScreenRotation,
+                summary = stringResource(R.string.settings_rotation_summary),
+                checked = settings.allowRotation ?: rotationDefault, onChange = onRotation
+            )
+        )) + listOf(
             // The Hidden apps screen (Trebuchet's trust apps list), opened from this section.
             SettingsActionTile(
                 id = "hidden", name = hidden, title = hidden, icon = PanelIcons.VisibilityOff,

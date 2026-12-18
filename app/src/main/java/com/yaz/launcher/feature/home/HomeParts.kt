@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -163,16 +164,94 @@ internal fun AppEntry.applyContentDescription(): String =
  */
 val LocalHomeSignal = compositionLocalOf { 0 }
 
-/** The count of screen-off events (MainActivity.screenOffSignal): Launcher.onScreenOnChanged goes back to the NORMAL state, which has no open view. */
+/**
+ * The count of screen-off events (MainActivity.screenOffSignal): Launcher.onScreenOnChanged goes back to the NORMAL state, which closes the panels
+ * and no floating view: the menus stay open.
+ */
 val LocalScreenOffSignal = compositionLocalOf { 0 }
 
-/** Closes [menu] when Home is pressed or the screen turns off: the floating views Launcher.onNewIntent closes. */
+// not ported: onTouchEvent (a menu's touches are PillMenu's own)
+// not ported: close, handleClose (the menu's close is PillMenuState.close, called by CloseOnHome)
+// not ported: addHintCloseAnim (no predictive back: the app turns it off)
+// not ported: isOpen, isOfType (the menu's shown flag is its openness; one type of floating view here)
+// not ported: canHandleBack, onBackInvoked (Back is the home's BackHandler)
+// not ported: onControllerTouchEvent (no touch controller hands events to a menu)
+// not ported: announceAccessibilityChanges, getAccessibilityTarget, getAccessibilityInitialFocusView (PillMenu's own semantics)
+// not ported: closeOpenContainer (nothing here closes a container by type)
+// not ported: closeOpenViews, closeAllOpenViews, closeAllOpenViewsExcept (each menu closes itself on the Home signal: CloseOnHome)
+// not ported: getTopOpenViewWithType (one type of floating view here: the menu)
+// not ported: canInterceptEventsInSystemGestureRegion (no floating view takes the system gesture region's events)
+
+/**
+ * BaseDragLayer, as AbstractFloatingView sees it: the floating views are its children, the menus shown here; each registers where it is made
+ * ([Register], CloseOnHome).
+ */
+class BaseDragLayer {
+    private val children = mutableStateListOf<PillMenuState>()
+
+    fun getChildCount(): Int = children.size
+
+    fun getChildAt(i: Int): PillMenuState = children[i]
+
+    /** Adds [menu] to the layer while the caller is composed. */
+    @Composable
+    fun Register(menu: PillMenuState) {
+        DisposableEffect(menu) {
+            children.add(menu)
+            onDispose { children.remove(menu) }
+        }
+    }
+}
+
+/**
+ * Returns a view matching FloatingViewType, and isOpen() may be false (if animating closed)
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/AbstractFloatingView.java#getAnyView).
+ */
+fun getAnyView(dragLayer: BaseDragLayer?): PillMenuState? = getView(dragLayer, false /* mustBeOpen */)
+
+/**
+ * Returns a view matching FloatingViewType and isOpen() == true
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/AbstractFloatingView.java#getOpenView).
+ */
+fun getOpenView(dragLayer: BaseDragLayer?): PillMenuState? = getView(dragLayer, true /* mustBeOpen */)
+
+/**
+ * Returns whether there is at least one view where isOpen() == true
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/AbstractFloatingView.java#hasOpenView).
+ */
+fun hasOpenView(dragLayer: BaseDragLayer?): Boolean = getOpenView(dragLayer) != null
+
+/** https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/AbstractFloatingView.java#getTopOpenView */
+fun getTopOpenView(dragLayer: BaseDragLayer?): PillMenuState? = getOpenView(dragLayer)
+
+// https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/AbstractFloatingView.java#getView
+// isOpen() is the menu's shown flag (it stays true while its exit plays, as the view is open until its close animation ends).
+private fun getView(dragLayer: BaseDragLayer?, mustBeOpen: Boolean): PillMenuState? {
+    if (dragLayer == null) return null
+    // Iterate in reverse order. AbstractFloatingView is added later to the dragLayer,
+    // and will be one of the last views.
+    for (i in dragLayer.getChildCount() - 1 downTo 0) {
+        val child = dragLayer.getChildAt(i)
+        if (!mustBeOpen || child.shown) {
+            return child
+        }
+    }
+    return null
+}
+
+/** The home's [BaseDragLayer], null where there is no home (a preview). */
+val LocalDragLayer = compositionLocalOf<BaseDragLayer?> { null }
+
+/**
+ * Closes [menu] when Home is pressed: the floating views Launcher.onNewIntent closes (closeAllOpenViewsExcept). The screen turning off leaves it,
+ * as Launcher.onScreenOnChanged does. The menu is a floating view of the home's layer while it is composed.
+ */
 @Composable
 internal fun CloseOnHome(menu: PillMenuState) {
+    LocalDragLayer.current?.Register(menu)
     val homeSignal = LocalHomeSignal.current
-    val screenOffSignal = LocalScreenOffSignal.current
-    LaunchedEffect(homeSignal, screenOffSignal) {
-        if (homeSignal > 0 || screenOffSignal > 0) menu.close()
+    LaunchedEffect(homeSignal) {
+        if (homeSignal > 0) menu.close()
     }
 }
 

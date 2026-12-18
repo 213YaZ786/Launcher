@@ -134,18 +134,39 @@ class ManifestTest {
         assertEquals(
             setOf(
                 "android.intent.action.MAIN",
-                "android.intent.action.SHOW_WORK_APPS"
+                "android.intent.action.SHOW_WORK_APPS",
+                "android.intent.action.ALL_APPS"
             ),
             actions(main)
         )
+        // QuickstepLauncher's categories, and INFO in place of LAUNCHER in the second filter (no launcher lists the home).
         assertEquals(
             setOf(
                 "android.intent.category.HOME",
                 "android.intent.category.DEFAULT",
-                "android.intent.category.LAUNCHER"
+                "android.intent.category.MONKEY",
+                "android.intent.category.LAUNCHER_APP",
+                "android.intent.category.INFO"
             ),
             categories(main)
         )
+        assertFalse("android.intent.category.LAUNCHER" in categories(main))
+        val filters = main.all("intent-filter")
+        assertEquals(2, filters.size)
+        assertEquals(setOf("android.intent.category.INFO"), categories(filters[1]))
+        assertEquals(setOf("android.intent.action.MAIN"), actions(filters[1]))
+    }
+
+    // QuickstepLauncher's attributes, read in the merged manifest: the orientation is the activity's own to ask (RotationHelper), resizeable, kept in Recents.
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/quickstep/AndroidManifest-launcher.xml#QuickstepLauncher
+    @Test
+    fun `MainActivity leaves the orientation unspecified, is resizeable and stays in Recents`() {
+        val main = component("activity", "com.yaz.launcher.MainActivity")
+        assertEquals("unspecified", main.attr("screenOrientation"))
+        assertEquals("true", main.attr("resizeableActivity"))
+        assertFalse(main.hasAttributeNS(android, "excludeFromRecents"))
+        assertEquals("singleTask", main.attr("launchMode"))
+        assertEquals("true", main.attr("clearTaskOnLaunch"))
     }
 
     // Requests.md point 12: Settings is Trebuchet's settings activity with its APPLICATION_PREFERENCES filter

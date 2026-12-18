@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Ported from Store (YAZ/Store at HEAD, app/src/main/AndroidManifest.xml), itself from Calculator (https://github.com/213YaZ786/Calculator, app/src/main/AndroidManifest.xml).
-     The home activity follows Trebuchet's (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/AndroidManifest.xml#L50-L75):
-     HOME and DEFAULT, singleTask, clearTaskOnLaunch, stateNotNeeded, resumeWhilePausing, an empty taskAffinity, and SHOW_WORK_APPS in the
-     HOME filter (Launcher.onNewIntent also takes ALL_APPS, which Trebuchet's manifest does not list: the system sends it to the home app). -->
+     The home activity follows LineageOS 23.0's QuickstepLauncher (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/quickstep/AndroidManifest-launcher.xml#QuickstepLauncher):
+     singleTask, clearTaskOnLaunch, stateNotNeeded, resumeWhilePausing, an empty taskAffinity, and in its HOME filter SHOW_WORK_APPS and ALL_APPS. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
@@ -61,10 +60,13 @@
         android:intentMatchingFlags="enforceIntentFilter"
         android:memtagMode="sync">
 
-        <!-- The home screen. HOME and DEFAULT make it a choice for Android's home role; LAUNCHER keeps an icon in the apps panel.
-             configChanges is Trebuchet's activity of the home (RecentsActivity), value for value, uiMode kept as there: a keyboard or a mouse docked, a SIM
-             change or a new locale of the radio never recreate the home and close its open panel
-             (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/quickstep/AndroidManifest.xml#L84). -->
+        <!-- The home screen, the activity of the model's QuickstepLauncher, attribute by attribute
+             (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/quickstep/AndroidManifest-launcher.xml#QuickstepLauncher):
+             MAIN, SHOW_WORK_APPS and ALL_APPS with HOME, DEFAULT, MONKEY and LAUNCHER_APP; screenOrientation unspecified (the activity asks for its
+             own, RotationHelper), resizeableActivity true, not excluded from Recents, configChanges value for value (a keyboard or a mouse docked, a
+             SIM change or a new locale of the radio never recreate the home and close its open panel). The second filter is MAIN with INFO in place
+             of LAUNCHER: no launcher lists INFO, so the app is not in its own Apps panel, and PackageManager.getLaunchIntentForPackage, which reads
+             INFO when the package has no LAUNCHER entry, still finds it (Store's Open). -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -72,19 +74,23 @@
             android:windowSoftInputMode="adjustPan"
             android:launchMode="singleTask"
             android:stateNotNeeded="true"
-            android:excludeFromRecents="true"
+            android:screenOrientation="unspecified"
+            android:resizeableActivity="true"
             android:resumeWhilePausing="true"
             android:taskAffinity=""
             android:clearTaskOnLaunch="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <action android:name="android.intent.action.SHOW_WORK_APPS" />
+                <action android:name="android.intent.action.ALL_APPS" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.MONKEY" />
+                <category android:name="android.intent.category.LAUNCHER_APP" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.INFO" />
             </intent-filter>
         </activity>
 

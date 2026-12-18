@@ -25,6 +25,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -60,6 +61,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -344,9 +346,9 @@ fun HomeContent(
     layout: PanelLayout = PanelLayout(),
     /** Goes up each time Home is pressed while the app runs: the open panel closes (Trebuchet's Launcher.onNewIntent closes its floating views). */
     homeSignal: Int = 0,
-    /** False when the system brought the home to the front: the panels then close at once (Trebuchet's alreadyOnHome). */
+    /** False when the home was not started when Home was pressed: the panels then close at once (StatefulActivity.shouldAnimateStateChange). */
     homeAnimated: Boolean = true,
-    /** Goes up each time the screen goes off: the panels close at once and the menus close (Trebuchet's Launcher.onScreenOnChanged); the routes stay. */
+    /** Goes up each time the screen goes off: the panels close at once and the menus stay (Launcher.onScreenOnChanged); the routes stay. */
     screenOffSignal: Int = 0,
     /** What a swipe down on the wallpaper does. */
     swipeDown: SwipeDown = SwipeDown.NOTHING,
@@ -536,10 +538,36 @@ fun HomeContent(
         scope.launch { if (alreadyOnHome) sheet.animateTo(toSheet, spring) else sheet.snapTo(toSheet) }
         onAppsTabShown()
     }
-    // Launcher.onNewIntent: closeAllOpenViewsExcept, the menu of a long press on the wallpaper closes when Home is pressed (or the screen turns off).
-    LaunchedEffect(homeSignal, screenOffSignal) {
-        if (homeSignal > 0 || screenOffSignal > 0) wallpaperMenu.close()
+    // Launcher.onNewIntent: closeAllOpenViewsExcept, the menu of a long press on the wallpaper closes when Home is pressed. The screen turning off
+    // leaves it (Launcher.onScreenOnChanged goes to the NORMAL state and closes no floating view).
+    LaunchedEffect(homeSignal) {
+        if (homeSignal > 0) wallpaperMenu.close()
     }
+    // Launcher.updateDisallowBack: the root excluded from the system's gestures while the state is NORMAL and no floating view is open
+    // (AbstractFloatingView.getTopOpenView(this) == null); LauncherRootView.setDisallowBackGesture sets the exclusion rects to the root's bounds,
+    // none otherwise. The window's decor view is the root here, as a home may exclude its whole window
+    // (DisplayContent.needsGestureExclusionRestrictions is false for ACTIVITY_TYPE_HOME, so the 200 dp limit does not apply).
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#updateDisallowBack
+    // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/LauncherRootView.java#setDisallowBackGesture
+    // https://raw.githubusercontent.com/LineageOS/android_frameworks_base/lineage-23.0/services/core/java/com/android/server/wm/DisplayContent.java#needsGestureExclusionRestrictions
+    // not ported: isSplitSelectionActive (no split selection), the desktop windowing early return (no desktop mode), setForceHideBackArrow (no
+    // recents activity of the model's) and SEPARATE_RECENTS_ACTIVITY's return (one activity here)
+    val dragLayer = remember { BaseDragLayer() }
+    dragLayer.Register(wallpaperMenu)
+    val decor = LocalView.current.rootView
+    val rootViewOfHome = remember(decor) { LauncherRootView(decor) }
+    DisposableEffect(rootViewOfHome) {
+        // The decor view's layout is LauncherRootView.onLayout's.
+        val relayout = View.OnLayoutChangeListener { _, l, t, r, b, _, _, _, _ -> rootViewOfHome.onLayout(l, t, r, b) }
+        decor.addOnLayoutChangeListener(relayout)
+        rootViewOfHome.onLayout(0, 0, decor.width, decor.height)
+        onDispose {
+            decor.removeOnLayoutChangeListener(relayout)
+            rootViewOfHome.setDisallowBackGesture(false)
+        }
+    }
+    val noOpenView = getTopOpenView(dragLayer) == null
+    SideEffect { updateDisallowBack(rootViewOfHome, isNormal = !anyOpen, noOpenView = noOpenView) }
     val wallpaperItems = listOf(
         PillItem(SettingsIcons.Palette, stringResource(R.string.menu_wallpaper), PillMotion.BOUNCE) { actions.openWallpaper() },
         PillItem(AppIcons.Settings, stringResource(R.string.menu_settings), PillMotion.WIGGLE) { actions.openSettings() }
@@ -569,7 +597,8 @@ fun HomeContent(
         LocalIconStyle provides IconStyle(iconShape, themedIcons),
         LocalAppMarks provides marks,
         LocalHomeSignal provides homeSignal,
-        LocalScreenOffSignal provides screenOffSignal
+        LocalScreenOffSignal provides screenOffSignal,
+        LocalDragLayer provides dragLayer
     ) {
     // The frame is physical: the panels move by translationX and AnchoredDraggable offsets, which are left to right whatever the language, and
     // the gestures read x from the left. So it is laid out left to right, as Kvaesitso's MusicWidget lays out the parts bound to a direction
@@ -647,7 +676,6 @@ fun HomeContent(
         // The bottom edge stays Android's: the home and quick-switch gestures start in the navigation bar and the mandatory system gesture inset,
         // so a drag that went down there never moves the sheet (the guide's "Conflicts with home or quick-switch gestures",
         // https://developer.android.com/develop/ui/views/touch-and-input/gestures/gesturenav, which reads the mandatory system gesture insets).
-        val gestureInsets = WindowInsets.mandatorySystemGestures
         val bottomBand = WindowInsets.mandatorySystemGestures.union(WindowInsets.navigationBars)
 
         Box(
@@ -691,11 +719,12 @@ fun HomeContent(
                 // A drag along neither axis starts no panel (SingleAxisSwipeDetector.shouldScrollStart), while nothing is open.
                 .singleAxisSwipeGate { side.targetValue == Side.CLOSED && sheet.targetValue == Sheet.CLOSED }
                 .onControllerInterceptTouchEvent { position, size, mDir ->
-                    // AllAppsSwipeController.canInterceptTouch: the vertical panel is refused in the bottom band, the horizontal ones in a side band.
+                    // AllAppsSwipeController.canInterceptTouch: the vertical panel is refused in the bottom band. The side band is no longer refused:
+                    // the whole window is excluded from the system's Back gesture while nothing is open (the exclusion rects, as
+                    // Launcher.updateDisallowBack), so a swipe from the side edge reaches the panels (requests.md point 21).
                     when (mDir) {
                         Direction.VERTICAL -> position.y < size.height - bottomBand.getBottom(density)
-                        Direction.HORIZONTAL ->
-                            position.x >= gestureInsets.getLeft(density, direction) && position.x <= size.width - gestureInsets.getRight(density, direction)
+                        Direction.HORIZONTAL -> true
                     }
                 }
                 .onGestureDown { _, _ ->

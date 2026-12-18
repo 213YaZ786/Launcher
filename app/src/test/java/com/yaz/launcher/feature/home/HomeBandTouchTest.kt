@@ -52,7 +52,7 @@ class HomeBandTouchTest {
 
     private val launched = mutableListOf<String>()
 
-    // The home with Apps on the swipe up and Recents on the swipe left, nothing open, and a gesture band of 120 px at the bottom and 60 px on each side.
+    // The home with Apps on the swipe up and Recents in the panel of the left edge, nothing open, and a gesture band of 120 px at the bottom and 60 px on each side.
     private fun show() {
         RuntimeEnvironment.setQualifiers("w411dp-h914dp-420dpi")
         val actions = HomeActions(launch = { entry -> launched += entry.packageName })
@@ -63,7 +63,7 @@ class HomeBandTouchTest {
                         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                             HomeContent(
                                 Fixtures.full, ThemeMode.SYSTEM, actions, initial = Panel.NONE,
-                                layout = PanelLayout(left = PanelKind.NONE, right = PanelKind.RECENTS, bottom = PanelKind.APPS)
+                                layout = PanelLayout(left = PanelKind.RECENTS, right = PanelKind.NONE, bottom = PanelKind.APPS)
                             )
                         }
                     }
@@ -98,13 +98,10 @@ class HomeBandTouchTest {
         settle()
     }
 
-    private fun swipeLeftFromSideBand() {
-        home().performTouchInput { swipe(Offset(width - BAND_SIDE / 2f, centerY), Offset(width * 0.1f, centerY), 300) }
-        settle()
-    }
-
-    private fun swipeLeftFromMiddle() {
-        home().performTouchInput { swipe(Offset(width * 0.8f, centerY), Offset(width * 0.1f, centerY), 300) }
+    // A drag that starts on the very edge, x = 0, inside the side band of the system's gestures (point 21: the home excludes its whole window),
+    // as the other swipes here: Compose's performTouchInput swipe (https://developer.android.com/develop/ui/compose/testing).
+    private fun swipeFromTheEdge() {
+        home().performTouchInput { swipe(Offset(0f, centerY), Offset(width * 0.9f, centerY), 300) }
         settle()
     }
 
@@ -120,13 +117,14 @@ class HomeBandTouchTest {
         assertEquals(listOf("com.example.app0"), launched)
     }
 
+    // The side band is no longer refused: the exclusion rects take the edge from the system's Back, so the drag opens the side panel
+    // (Launcher.updateDisallowBack, https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/Launcher.java#updateDisallowBack).
     @Test
-    fun aSwipeLeftFromTheMiddleOpensTheRightPanelRightAfterOneFromTheSideBand() {
+    fun aDragStartingAtXZeroOpensTheSidePanel() {
         show()
         val recent = Fixtures.full.recents.first().label
-        swipeLeftFromSideBand()
         compose.onNodeWithText(recent).assertDoesNotExist()
-        swipeLeftFromMiddle()
+        swipeFromTheEdge()
         compose.onNodeWithText(recent).assertExists()
     }
 
