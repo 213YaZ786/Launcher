@@ -788,13 +788,23 @@ fun HomeContent(
                 // down), and where the Apps grids were (nothing consumed).
                 // A drag along neither axis starts no panel (SingleAxisSwipeDetector.shouldScrollStart), while nothing is open.
                 .singleAxisSwipeGate { side.targetValue == Side.CLOSED && sheet.targetValue == Sheet.CLOSED }
-                .onControllerInterceptTouchEvent { position, size, mDir ->
+                .onControllerInterceptTouchEvent { position, size, mDir, towardPositive ->
                     // AllAppsSwipeController.canInterceptTouch: the vertical panel is refused in the bottom band. The side band is no longer refused:
                     // the whole window is excluded from the system's Back gesture while nothing is open (the exclusion rects, as
                     // Launcher.updateDisallowBack), so a swipe from the side edge reaches the panels (requests.md point 21).
-                    when (mDir) {
-                        Direction.VERTICAL -> position.y < size.height - bottomBand.getBottom(density)
-                        Direction.HORIZONTAL -> true
+                    if (mDir == Direction.VERTICAL && position.y >= size.height - bottomBand.getBottom(density)) {
+                        false
+                    } else if (side.targetValue != Side.CLOSED || sheet.targetValue != Sheet.CLOSED) {
+                        // PortraitStatesTouchController.getTargetState, a panel open: the way back to the home. Kept to both ways on an open
+                        // panel: its own content takes the swipes along its axis, and Compose has no separate view hierarchy to give them to.
+                        true
+                    } else {
+                        // From the home, only towards a panel: up for the bottom one, right for the left one, left for the right one (positive is
+                        // up and right); a swipe down, or towards a side with no panel, leads nowhere (the shade is StatusBarTouchController's).
+                        when (mDir) {
+                            Direction.VERTICAL -> towardPositive && hasBottom
+                            Direction.HORIZONTAL -> if (towardPositive) hasLeft else hasRight
+                        }
                     }
                 }
                 .onGestureDown { _, _ ->

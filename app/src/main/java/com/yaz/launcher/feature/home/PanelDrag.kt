@@ -28,6 +28,7 @@ import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.sign
 import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.animateTo
@@ -155,8 +156,8 @@ internal fun scrollInterpolatorForVelocity(velocity: Float): Easing = if (abs(ve
 internal fun <T> AnchoredDraggableState<T>.settleSpec(target: T, velocityPxPerSecond: Float): AnimationSpec<Float> {
     val velocity = velocityPxPerSecond / 1000f
     val offset = offsetOrZero()
-    val lowAt = anchors.closestAnchor(offset, false)?.let { anchors.positionOf(it) } ?: offset
-    val highAt = anchors.closestAnchor(offset, true)?.let { anchors.positionOf(it) } ?: offset
+    val lowAt = anchors.anchorInWay(offset, false)?.let { anchors.positionOf(it) } ?: offset
+    val highAt = anchors.anchorInWay(offset, true)?.let { anchors.positionOf(it) } ?: offset
     val left = abs(anchors.positionOf(target) - offset)
     val segment = if (lowAt == highAt) left else abs(highAt - lowAt)
     val progressNeeded = if (segment == 0f || left.isNaN()) 0f else left / segment
@@ -164,6 +165,29 @@ internal fun <T> AnchoredDraggableState<T>.settleSpec(target: T, velocityPxPerSe
     // Kept off the theme's motion scheme on purpose: this settle continues a drag that followed the finger, so its length and curve come from
     // the release's speed (Trebuchet's physics), as a spring of fixed stiffness could not.
     return tween(duration.toInt(), easing = scrollInterpolatorForVelocity(velocity))
+}
+
+/**
+ * The anchor nearest [position] in the way [searchUpwards] names (greater positions when true), searched by position: null when none lies
+ * that way. [inclusive] counts an anchor at [position] itself, [closestAnchor]'s `delta < 0` cut; the library's keeps the last anchor
+ * when every distance is infinite (`distance <= minDistance`), so a way with no anchor answered the last one declared.
+ * (https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/gestures/AnchoredDraggable.kt#closestAnchor)
+ * not ported: closestAnchor(position) without a way (nothing here asks for the nearest in both ways)
+ */
+internal fun <T> DraggableAnchors<T>.anchorInWay(position: Float, searchUpwards: Boolean, inclusive: Boolean = true): T? {
+    var minAnchorIndex = -1
+    var minDistance = Float.POSITIVE_INFINITY
+    for (index in 0 until size) {
+        val anchorPosition = positionAt(index)
+        val delta = if (searchUpwards) anchorPosition - position else position - anchorPosition
+        if (delta.isNaN() || delta < 0f || (delta == 0f && !inclusive)) continue
+        if (delta < minDistance) {
+            minAnchorIndex = index
+            minDistance = delta
+        }
+    }
+    if (minAnchorIndex == -1) return null
+    return anchorAt(minAnchorIndex)
 }
 
 internal const val DIRECTION_POSITIVE = 1 shl 0
@@ -312,23 +336,36 @@ internal class BaseSwipeDetector(down: PointerInputChange) {
  * detector is never switched on or off in the middle of a gesture. Here the draggables keep their `enabled` to the panels' state, so no
  * recomposition has to catch up with a down already dispatched; along an axis [canInterceptTouch] refuses, the moves are consumed on the Initial
  * pass once they pass the touch slop (the way [singleAxisSwipeGate] consumes), so no draggable has them. [canInterceptTouch] gets the place of
- * the down, the size of the box and the axis. AllAppsSwipeController.canInterceptTouch is its model. The pointer events are read as
+ * the down, the size of the box and the axis. AllAppsSwipeController.canInterceptTouch is its model.
+ * [leavesState] is getTargetState(fromState, towardPositive) != fromState: getSwipeDirection detects only the directions that lead to another
+ * state, the other ways being consumed once past the slop
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/touch/AbstractStateChangeTouchController.java#getSwipeDirection,
+ * https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/quickstep/src/com/android/launcher3/uioverrides/touchcontrollers/PortraitStatesTouchController.java#getTargetState).
+ * The pointer events are read as
  * Compose's drag detector does (awaitTouchSlopOrCancellation).
  * (https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/touch/AbstractStateChangeTouchController.java#onControllerInterceptTouchEvent,
  * https://github.com/LineageOS/android_packages_apps_Trebuchet/blob/lineage-22.2/src/com/android/launcher3/touch/AllAppsSwipeController.java#canInterceptTouch,
  * https://github.com/androidx/androidx/blob/androidx-main/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/gestures/DragGestureDetector.kt#awaitTouchSlopOrCancellation)
  */
 @Composable
-internal fun Modifier.onControllerInterceptTouchEvent(canInterceptTouch: (ev: Offset, size: IntSize, mDir: Direction) -> Boolean): Modifier {
-    val latest by rememberUpdatedState(canInterceptTouch)
+internal fun Modifier.onControllerInterceptTouchEvent(
+    leavesState: (ev: Offset, size: IntSize, mDir: Direction, isDragTowardPositive: Boolean) -> Boolean
+): Modifier {
+    val latest by rememberUpdatedState(leavesState)
     return pointerInput(Unit) {
         val mTouchSlop = viewConfiguration.touchSlop
         awaitEachGesture {
             val ev = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val mDownPos = ev.position
             val detector = BaseSwipeDetector(ev)
-            // getSwipeDirection: the directions the controller will detect on an axis, none when canInterceptTouch refuses it.
-            fun getSwipeDirection(mDir: Direction): Int = if (latest(mDownPos, size, mDir)) DIRECTION_BOTH else 0
+            // getSwipeDirection: only the directions that lead to another state (getTargetState(fromState, towardPositive) != fromState), none
+            // when the axis is refused.
+            fun getSwipeDirection(mDir: Direction): Int {
+                var swipeDirection = 0
+                if (latest(mDownPos, size, mDir, true)) swipeDirection = swipeDirection or DIRECTION_POSITIVE
+                if (latest(mDownPos, size, mDir, false)) swipeDirection = swipeDirection or DIRECTION_NEGATIVE
+                return swipeDirection
+            }
             var isDraggingOrSettling = false
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -339,8 +376,13 @@ internal fun Modifier.onControllerInterceptTouchEvent(canInterceptTouch: (ev: Of
                     val angle = atan2(abs(mDisplacement.y), abs(mDisplacement.x)) * (180f / PI.toFloat())
                     val mDir = if (angle <= HORIZONTAL_ANGLE_UPPER_BOUNDS) Direction.HORIZONTAL else Direction.VERTICAL
                     val directionsToDetectScroll = getSwipeDirection(mDir)
-                    if (directionsToDetectScroll == 0) {
-                        if (abs(mDir.extractDirection(mDisplacement)) > mTouchSlop) detector.activeChange(event)?.consume()
+                    val along = mDir.extractDirection(mDisplacement)
+                    // The way the finger goes, when the detector will not detect it: the draggables must not have it (Trebuchet's detector
+                    // never reports it, so no controller moves; here the draggables are always listening).
+                    val unwanted = (mDir.isPositive(along) && (directionsToDetectScroll and DIRECTION_POSITIVE) == 0) ||
+                        (mDir.isNegative(along) && (directionsToDetectScroll and DIRECTION_NEGATIVE) == 0)
+                    if (unwanted) {
+                        if (abs(along) > mTouchSlop) detector.activeChange(event)?.consume()
                     } else if (shouldScrollStart(mDir, mDisplacement, mTouchSlop, directionsToDetectScroll)) {
                         isDraggingOrSettling = true
                     }
@@ -358,17 +400,20 @@ internal fun Modifier.onControllerInterceptTouchEvent(canInterceptTouch: (ev: Of
  * returns to `from`. Difference: Trebuchet keeps `mFromState` in the controller; here it is the state's [AnchoredDraggableState.settledValue],
  * or the end of the segment nearer to it when the drag has crossed an anchor (reinitCurrentAnimation takes the reached state as the new from).
  * Its FlingBlockCheck (a fling blocked at the start of a drag from home) is not ported.
+ * The next anchor in a fling's way is searched by position ([anchorInWay]); none that way and the panel stays.
+ * (https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/touch/AbstractStateChangeTouchController.java#onDragEnd)
  */
 internal fun <T> AnchoredDraggableState<T>.releaseTarget(velocity: Float, flingVelocity: Float, success: (from: T, to: T) -> Float): T {
     val offset = offsetOrZero()
-    val low = anchors.closestAnchor(offset, false) ?: return settledValue
-    val high = anchors.closestAnchor(offset, true) ?: return settledValue
+    val low = anchors.anchorInWay(offset, false) ?: return settledValue
+    val high = anchors.anchorInWay(offset, true) ?: return settledValue
     val fling = abs(velocity) > flingVelocity
     val lowAt = anchors.positionOf(low)
     val highAt = anchors.positionOf(high)
     if (lowAt == highAt) {
-        // On an anchor: a fling leaves it towards the next one (progress <= 0 in onDragEnd), anything else stays.
-        val next = if (fling) anchors.closestAnchor(offset + if (velocity > 0f) 1f else -1f, velocity > 0f) else null
+        // On an anchor: a fling leaves it towards the next one strictly beyond it (progress <= 0 in onDragEnd), anything else stays; no
+        // anchor that way, the panel stays where it is (getTargetState answers fromState).
+        val next = if (fling) anchors.anchorInWay(offset, velocity > 0f, inclusive = false) else null
         return next ?: low
     }
     val settledAt = anchors.positionOf(settledValue)
