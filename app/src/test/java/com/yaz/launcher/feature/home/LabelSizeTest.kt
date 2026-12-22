@@ -22,7 +22,10 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import com.yaz.launcher.data.settings.PanelKind
+import com.yaz.launcher.feature.hidden.HiddenAppsContent
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -212,6 +215,100 @@ class LabelSizeTest {
     // (with merging off, a node's children keep those a clearing node replaced): the open panel's texts have no clearing node above them.
     // https://developer.android.com/develop/ui/compose/testing
     private fun inOpenPanel(node: SemanticsNode): Boolean = generateSequence(node.parent) { it.parent }.none { it.config.isClearingSemantics }
+
+    // Point 64: in Apps opened from the bottom the columns grow with the label's size, so a name's word holds on one line. Compose's testing API, as checkWords.
+    // https://developer.android.com/develop/ui/compose/testing
+    @Test
+    fun appsFromTheBottomHoldsEachNameOnOneLineAtFont200() {
+        val three = listOf("Recorder", "Calculator", "Messages")
+        val state = Fixtures.full.let { full -> full.copy(apps = full.apps.sortedByDescending { it.label in three }) }
+        atFontScale(2f) {
+            show { HomeContent(state, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM, layout = PanelLayout(bottom = PanelKind.APPS)) }
+            val drawn = openTexts(three.toSet())
+            assertEquals("the names drawn", three.toSet(), drawn.map { (_, result) -> result.layoutInput.text.text }.toSet())
+            drawn.forEach { (_, result) -> assertEquals("the lines of \"${result.layoutInput.text.text}\"", 1, result.lineCount) }
+        }
+    }
+
+    // At the 100 % font the bottom panel keeps its 4 columns on the 411 dp phone.
+    // https://developer.android.com/develop/ui/compose/testing
+    @Test
+    fun appsFromTheBottomKeepsFourColumnsAtFont100() {
+        atFontScale(1f) {
+            show { HomeContent(Fixtures.full, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM, layout = PanelLayout(bottom = PanelKind.APPS)) }
+            // A row composed but not placed reads a top of 0: the placed texts alone.
+            val drawn = openTexts(Fixtures.full.apps.map { it.label }.toSet()).filter { (top, _) -> top > 0f }
+            assertEquals("the columns (${rows(drawn)})", 4, firstRow(drawn))
+        }
+    }
+
+    // The bottom panel's columns do not depend on the names: a long one leaves the 4 of the 100 % font.
+    // https://developer.android.com/develop/ui/compose/testing
+    @Test
+    fun aLongNameKeepsFourColumnsFromTheBottomAtFont100() {
+        val state = Fixtures.full.let { full -> full.copy(apps = full.apps.mapIndexed { i, app -> if (i == 1) app.copy(label = "Authentificateur") else app }) }
+        atFontScale(1f) {
+            show { HomeContent(state, ThemeMode.SYSTEM, HomeActions(), initial = Panel.BOTTOM, layout = PanelLayout(bottom = PanelKind.APPS)) }
+            // The placed texts alone, as above.
+            val drawn = openTexts(state.apps.map { it.label }.toSet()).filter { (top, _) -> top > 0f }
+            assertTrue("the long name is drawn", drawn.any { (_, result) -> result.layoutInput.text.text == "Authentificateur" })
+            assertEquals("the columns (${rows(drawn)})", 4, firstRow(drawn))
+        }
+    }
+
+    // The paused work card on a side panel is wide enough for its button's word.
+    // https://developer.android.com/develop/ui/compose/testing
+    @Test
+    fun thePausedCardsButtonIsOnOneLineAtFont200() {
+        atFontScale(2f) {
+            show { HomeContent(Fixtures.withUnlockedPrivate, ThemeMode.SYSTEM, HomeActions(), initial = Panel.RIGHT) }
+            val drawn = openTexts(setOf("Unpause"))
+            assertEquals("Unpause drawn", 1, drawn.size)
+            assertEquals("the lines of Unpause", 1, drawn.single().second.lineCount)
+        }
+    }
+
+    // A hidden apps row with Protect and Hide: no line of a long name ends inside a word, the switches under it.
+    // https://developer.android.com/develop/ui/compose/testing
+    @Test
+    fun aHiddenAppsNameBreaksBetweenItsWordsAtFont200() {
+        val name = "Authenticator for work accounts"
+        atFontScale(2f) {
+            show { HiddenAppsContent(Fixtures.full, emptySet(), hasSecureKeyguard = true, listener = NoTrustListener) }
+            val result = openTexts(setOf(name)).single().second
+            (0 until result.lineCount - 1).forEach { line ->
+                assertTrue("line $line of \"$name\" ends inside a word", name[result.getLineEnd(line) - 1].isWhitespace())
+            }
+        }
+    }
+
+    // The font scale set for [test] on the 411 dp phone and put back after, as noWordBrokenThatFitsAt14spAtFont200 does.
+    // https://developer.android.com/develop/ui/compose/testing
+    private fun atFontScale(scale: Float, test: () -> Unit) {
+        val savedFontScale = RuntimeEnvironment.getFontScale()
+        try {
+            RuntimeEnvironment.setFontScale(scale)
+            RuntimeEnvironment.setQualifiers("w411dp-h914dp-420dpi")
+            test()
+        } finally {
+            if (RuntimeEnvironment.getFontScale() != savedFontScale) RuntimeEnvironment.setFontScale(savedFontScale)
+        }
+    }
+
+    // [content] under the app's theme, as checkWords draws it.
+    // https://developer.android.com/develop/ui/compose/testing
+    private fun show(content: @Composable () -> Unit) {
+        compose.activity.setContent {
+            CompositionLocalProvider(LocalInspectionMode provides true) {
+                AppTheme(darkTheme = false, dynamicColor = false) {
+                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
 
     // The check itself: a text given 12 sp, and the old label's way (given 14 sp, TextAutoSize down to 9 sp in a box too narrow for the long
     // word), are both found drawn under 14 sp; the same word given 14 sp and left to wrap is not. TextAutoSize.StepBased as androidx declares it,

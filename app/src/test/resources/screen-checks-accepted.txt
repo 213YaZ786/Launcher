@@ -1,0 +1,4 @@
+# Findings of the common picture check accepted here, one line each: rule | picture prefix | element prefix | reason
+cut | apps_panel | المصحف الشريف برواية حفص | an app's name takes 2 lines then an ellipsis (point 5, decided 2026-12-05)
+cut | recents_panel | المصحف الشريف برواية حفص | an app's name takes 2 lines then an ellipsis (point 5, decided 2026-12-05)
+cut | apps_panel | Authenticator for work accounts | an app's name takes 2 lines then an ellipsis (point 5, decided 2026-12-05)

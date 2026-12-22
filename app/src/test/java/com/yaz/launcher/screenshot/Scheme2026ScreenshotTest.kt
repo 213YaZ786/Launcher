@@ -27,6 +27,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.yaz.launcher.LocalWallpaperColors
 import com.yaz.launcher.data.settings.SettingsStore
 import com.yaz.launcher.di.appModule
+import com.yaz.launcher.ui.checkScreen
 import com.yaz.launcher.feature.home.Fixtures
 import com.yaz.launcher.feature.home.HomeActions
 import com.yaz.launcher.feature.home.HomeContent
@@ -130,7 +131,9 @@ class Scheme2026ScreenshotTest {
             val picture = pictures++
             setContentFrame(night, scheme, picture)
             compose.waitForIdle()
-            compose.onRoot().captureRoboImage("src/test/screenshots/scheme2026_apps_panel_busy_$name.png", roborazziOptions = options)
+            val path = "src/test/screenshots/scheme2026_apps_panel_busy_$name.png"
+            compose.onRoot().captureRoboImage(path, roborazziOptions = options)
+            checkScreen(path)
         }
     }
 

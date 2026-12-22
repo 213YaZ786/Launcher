@@ -1,0 +1,3 @@
+Fixes
+At a large font, app names, the paused work profile's card and the hidden apps page no longer cut words in two.
+Lists fade more softly under the titles.

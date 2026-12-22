@@ -120,6 +120,7 @@ import com.yaz.launcher.feature.setup.guideTiles
 import com.yaz.launcher.ui.component.StartRevealOverlay
 import com.yaz.launcher.ui.component.StartRevealState
 import com.yaz.launcher.ui.component.startRevealHole
+import com.yaz.launcher.ui.checkScreen
 import com.yaz.launcher.ui.glass.LocalGlass
 import com.yaz.launcher.ui.glass.rememberGlassLook
 import com.yaz.launcher.ui.theme.AppTheme
@@ -276,6 +277,7 @@ class LauncherScreenshotTest {
         } else {
             compose.onRoot().captureRoboImage(path, roborazziOptions = roborazziOptions)
         }
+        checkScreen(path)
     }
 
     private fun settle(held: Boolean) {

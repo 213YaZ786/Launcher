@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.yaz.launcher.ui.component.BoldButton
+import com.yaz.launcher.ui.component.WholeText
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LocalTextStyle
 import com.yaz.launcher.ui.component.EmptyZone
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -196,8 +199,11 @@ fun AppsPanel(
             val density = LocalDensity.current
             val label = MaterialTheme.typography.cellLabel
             val lineHeight = with(density) { label.lineHeight.toDp() }
-            // A column is a third of the pane on a side: three show, the fourth starts at the edge once scrolled. At the bottom, as many as fit.
-            val columns = if (edge == Panel.BOTTOM) (maxWidth / BOTTOM_COLUMN).toInt().coerceIn(COLUMNS, 10) else COLUMNS
+            // A column is a third of the pane on a side: three show, the fourth starts at the edge once scrolled. At the bottom, as many as fit, the
+            // column growing with the names: BOTTOM_COLUMN times the label's drawn size over its size at font scale 1 (its sp converted to dp by
+            // the density, which Android 14 does not scale linearly, over its sp value), so 96 dp at font scale 1 whatever the names.
+            val labelScale = with(density) { label.fontSize.toDp() }.value / label.fontSize.value
+            val columns = if (edge == Panel.BOTTOM) (maxWidth / (BOTTOM_COLUMN * labelScale)).toInt().coerceIn(COLUMNS, 10) else COLUMNS
             val columnWidth = maxWidth / columns
             // One icon size for the screen, HomeContent's (DeviceProfile.updateAllAppsIconSize's allAppsIconSizePx), the cell's width where a
             // cell is narrower (allAppsIconSizeInCell): the cell is the column less CELL_SIDE on each side, in pixels as its padding rounds them.
@@ -248,6 +254,21 @@ fun AppsPanel(
             val count = placed + profiles.indices.sumOf { if (cards[it]) rows else 1 + others[it].size + listOf(settings[it], install[it]).count { added -> added } }
             val shownRows = count.coerceIn(minOf(2, rows), rows)
             val blocks = profileBlocks(placed, if (edge == Panel.BOTTOM) columns else shownRows, others, settings, install, cards)
+            // WorkPausedCard.onLayout: the model's card is MATCH_PARENT. On a side it is one column of the sideways grid while the longest word of its
+            // title and body at ReadableMinSize, and of its button with the button's own padding, fits there; else as many columns as that word needs,
+            // up to the panel's visible width. From the bottom the card takes the whole line, whatever this width.
+            // https://raw.githubusercontent.com/LineageOS/android_packages_apps_Launcher3/lineage-23.0/src/com/android/launcher3/allapps/WorkPausedCard.java#onLayout
+            val cardWidth = if (cards.any { it }) {
+                val measurer = rememberTextMeasurer()
+                val direction = LocalLayoutDirection.current
+                val buttonPadding = ButtonDefaults.ContentPadding.calculateLeftPadding(direction) + ButtonDefaults.ContentPadding.calculateRightPadding(direction)
+                val title = widestWordPx(listOf(stringResource(R.string.work_apps_paused_title)), MaterialTheme.typography.titleMedium.copy(fontSize = ReadableMinSize), measurer, density)
+                val body = widestWordPx(listOf(stringResource(R.string.work_apps_paused_body)), LocalTextStyle.current.copy(fontSize = ReadableMinSize), measurer, density)
+                val button = widestWordPx(listOf(stringResource(R.string.work_apps_enable_btn_text)), MaterialTheme.typography.labelLarge, measurer, density)
+                val needed = with(density) { maxOf(title, body, button + buttonPadding.roundToPx()) + CELL_SIDE.roundToPx() * 2 }
+                val wide = ceil(needed / with(density) { columnWidth.toPx() }).toInt().coerceAtLeast(1)
+                minOf(columnWidth * wide, maxWidth)
+            } else columnWidth
 
             // PrivateProfileManager.reset: `previousState == STATE_DISABLED && updatedState == STATE_ENABLED` is postUnlock, which runs
             // expandPrivateSpace: scrollForHeaderToBeVisibleInContainer scrolls to the itemToScrollTo that shows the header (here the private
@@ -333,7 +354,7 @@ fun AppsPanel(
                             else (grid.firstVisibleItemScrollOffset / with(density) { 16.dp.toPx() }).coerceIn(0f, 1f)
                         }
                 ) {
-                    appCells(pinned, state, profiles, currentStates, blocks, columnWidth, iconSize, actions)
+                    appCells(pinned, state, profiles, currentStates, blocks, columnWidth, cardWidth, iconSize, actions)
                 }
             } else {
                 // The block of rows is centred in the pane; the grid is as tall as its rows, so each track is one row high. The panel on the
@@ -358,7 +379,7 @@ fun AppsPanel(
                             reverseLayout = reversed,
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            appCells(pinned, state, profiles, currentStates, blocks, columnWidth, iconSize, actions)
+                            appCells(pinned, state, profiles, currentStates, blocks, columnWidth, cardWidth, iconSize, actions)
                         }
                     }
                 }
@@ -481,6 +502,7 @@ private fun LazyGridScope.appCells(
     currentStates: List<Int>,
     blocks: List<ProfileBlock<AppEntry>>,
     columnWidth: Dp,
+    cardWidth: Dp,
     iconSize: Dp,
     actions: HomeActions
 ) {
@@ -497,7 +519,7 @@ private fun LazyGridScope.appCells(
         if (blocks[b].card) {
             // WorkPausedCard: the whole line, the title, the body and the button that turns the work apps on.
             item(key = "profile/" + profile.serial, span = { GridItemSpan(maxLineSpan) }) {
-                WorkPausedCard(profile, actions, Modifier.width(columnWidth).padding(horizontal = CELL_SIDE, vertical = CELL_PAD))
+                WorkPausedCard(profile, actions, Modifier.width(cardWidth).padding(horizontal = CELL_SIDE, vertical = CELL_PAD))
             }
             return@forEachIndexed
         }
@@ -647,8 +669,9 @@ private fun WorkPausedCard(profile: ProfileInfo, actions: HomeActions, modifier:
     val orientation = configuration.orientation
     val height = if (orientation == Configuration.ORIENTATION_PORTRAIT) Modifier.fillMaxHeight() else Modifier.wrapContentHeight()
     Column(modifier.then(height), Arrangement.Center, Alignment.CenterHorizontally) {
-        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        Text(body, modifier = Modifier.padding(vertical = LABEL_GAP * 2), textAlign = TextAlign.Center)
+        // A word wider than the card shrinks before it breaks (the kit's WholeText).
+        WholeText(title, MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        WholeText(body, LocalTextStyle.current, Modifier.padding(vertical = LABEL_GAP * 2), textAlign = TextAlign.Center)
         BoldButton(::onClick) { Text(mBtn) }
     }
 }
@@ -768,6 +791,14 @@ internal fun CellLabel(text: String, archived: Boolean = false) {
         autoSize = autoSize
     )
 }
+
+// The widest word of [labels] in [style], in pixels, each part on one line with TextMeasurer, as Recents measures its names.
+// https://raw.githubusercontent.com/213YaZ786/Launcher/main/app/src/main/java/com/yaz/launcher/feature/home/RecentsPanel.kt#RecentsPanel
+// not ported: RecentsPanel (in app/src/main/java/com/yaz/launcher/feature/home/RecentsPanel.kt#RecentsPanel)
+private fun widestWordPx(labels: List<String>, style: TextStyle, measurer: TextMeasurer, density: Density): Int =
+    labels.flatMap { lineBreakParts(it) }.distinct()
+        .map { measurer.measure(it, style, softWrap = false, maxLines = 1, density = density).size.width }
+        .maxOrNull() ?: 0
 
 // The height the names take under the icons: the tallest of [labels] laid out as CellLabel lays it out (its style, labelStyle, at the size its
 // AutoSizeLineBreakParts gives the name, getFontSize below; softWrap, two maxLines at most, TextOverflow.Ellipsis) within the cell's text width,
