@@ -288,6 +288,18 @@ class ScreenChecksTest {
             .forEach { line -> assertThrows(line, AssertionError::class.java) { resultMatchers(line) } }
     }
 
+    // No picture taken and the clock held, as on a CI run without Roborazzi's flags: the window is still laid out.
+    // The clock held and advanced as Circuit's NavigationTest does.
+    // https://github.com/slackhq/circuit/blob/main/samples/bottom-navigation/src/androidHostTest/kotlin/com/slack/circuit/sample/navigation/NavigationTest.kt#L91-L130
+    // not ported: the tabs' clicks, navigator, state restoration (platform: no navigation here)
+    @Test
+    fun screenFindings_shouldReadTheScreen_ifNoPictureWasTaken() {
+        compose.mainClock.autoAdvance = false
+        compose.activity.setContent { Box(Modifier.fillMaxSize()) }
+        compose.mainClock.advanceTimeBy(500L)
+        screenFindings("no_picture.png", emptyList())
+    }
+
     @Test
     fun cut() = assertRule("cut") { healthy ->
         BasicText(

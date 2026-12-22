@@ -2,6 +2,7 @@ package com.yaz.launcher.ui
 
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -38,12 +39,13 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import org.robolectric.Shadows.shadowOf
 
 // The checks every picture of every app is measured with, the same way: contrast, target, label, action, gutter, word, cut.
 // Each finding is one line "picture | rule | element | measure", appended to build/outputs/screen-checks.txt.
 // SCREEN_CHECKS=report only writes them; otherwise the picture's findings fail its test.
 // An app's accepted findings, each with its reason, are in app/src/test/resources/screen-checks-accepted.txt.
-// Called after the picture: nothing here waits, idles or moves the test clock, the screen is only read.
+// Called after the picture: nothing here moves the test clock; the main looper is idled once, then the screen is read.
 // Now in Android's captureForDevice: one call per picture, every finding kept.
 // https://raw.githubusercontent.com/android/nowinandroid/main/core/screenshot-testing/src/main/kotlin/com/google/samples/apps/nowinandroid/core/testing/util/ScreenshotHelper.kt#captureForDevice
 // not ported: setQualifiers, setContent, LocalInspectionMode, DarkMode, captureRoboImage
@@ -77,6 +79,9 @@ internal fun screenFindings(
         results.add(listOf(picture, rule, named(element), "$message, $place").joinToString(" | ") { it.replace('\n', ' ') })
     }
 
+    // Without a recorded picture nothing has laid the window out, the test clock being held.
+    // https://raw.githubusercontent.com/robolectric/robolectric/master/robolectric/src/main/java/org/robolectric/android/internal/RoboMonitoringInstrumentation.java#waitForIdleSync
+    shadowOf(Looper.getMainLooper()).idle()
     val roots = shownRoots()
     check(roots.isNotEmpty()) { "$picture: no Compose root on screen" }
     assertGutters(roots, ::result)
