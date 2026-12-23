@@ -3,6 +3,8 @@ package com.yaz.launcher.ui.component
 // The mark at rest is the icon: Modules/icons/README.md, "The loading mark's resting frame must equal the icon pixel for pixel". The mark is
 // composed with running = false, the icon is ic_launcher_foreground drawn by the framework (a layer-list, which Compose's painterResource does
 // not read) at the size the disc takes in the mark, and the pixels inside the disc's circle are compared, 3 per channel apart at most (rounding).
+// Since 2026-12-23 the mark's tint is the theme's primary: the test gives the theme the icon's own tint as primary, so it proves the mark's layers
+// equal the icon's once given the same tint.
 // Compose's testing API (https://developer.android.com/develop/ui/compose/testing), captureToImage.
 import android.app.Application
 import android.graphics.Bitmap
@@ -11,8 +13,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
@@ -47,7 +52,9 @@ class LoadingMarkRestTest {
         compose.mainClock.autoAdvance = false
         compose.activity.setContent {
             CompositionLocalProvider(LocalInspectionMode provides true) {
-                Box(Modifier.size(200.dp).testTag("mark")) { LoadingMark(size = 200.dp, running = false) }
+                MaterialTheme(colorScheme = lightColorScheme(primary = colorResource(R.color.ic_launcher_disc))) {
+                    Box(Modifier.size(200.dp).testTag("mark")) { LoadingMark(size = 200.dp, running = false) }
+                }
             }
         }
         val mark = compose.onNodeWithTag("mark").captureToImage().asAndroidBitmap()

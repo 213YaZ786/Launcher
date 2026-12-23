@@ -2,8 +2,7 @@ package com.yaz.launcher.ui.component
 
 // Ported from Dialer's LoadingMark (our own app, MIT):
 // https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/main/java/com/yaz/dialer/ui/component/LoadingMark.kt#LoadingMark
-// The same clock and the same motion, over Launcher's own three icon layers.
-// not ported: the ThemedIconDrawable note (Launcher's accent is the icon's own tint, below).
+// The same clock, the same motion and the same accent, over Launcher's own three icon layers.
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -12,6 +11,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -23,7 +23,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -35,7 +34,7 @@ import kotlin.math.sin
 
 /**
  * Launcher's loading mark, the launcher icon in motion: the disc breathes and the dots rock a little. The disc is the icon's: a grey body
- * multiplied by the accent, its white rim over it, the dots on top.
+ * multiplied by the theme's accent, its white rim over it, the dots on top.
  *
  * [progress] from 0 to 1 moves the dots as far as a gesture has gone. While [running] they move on their own.
  */
@@ -49,9 +48,9 @@ fun LoadingMark(
     val body = ImageBitmap.imageResource(R.drawable.launcher_body)
     val shine = ImageBitmap.imageResource(R.drawable.launcher_shine)
     val dots = ImageBitmap.imageResource(R.drawable.launcher_dots)
-    // The icon's own tint, system_accent1_500 (res/drawable/ic_launcher_foreground.xml, tintMode multiply), not the theme's primary, so the mark at
-    // rest is the icon pixel for pixel (Modules/icons/README.md).
-    val accent = colorResource(R.color.ic_launcher_disc)
+    // The theme's own colour, as the themed icon takes its colours from the theme: https://raw.githubusercontent.com/LineageOS/android_frameworks_libs_systemui/lineage-23.0/iconloaderlib/src/com/android/launcher3/icons/mono/ThemedIconDrawable.kt#getColors
+    // not ported: ThemedIconDrawable's drawing, constant state and disabled filter (the mark keeps its own three layers).
+    val accent = MaterialTheme.colorScheme.primary
     val tint = remember(accent) { ColorFilter.tint(accent, BlendMode.Modulate) }
 
     // A loop's clock running at an even pace, which the phases are read from: a spring has no target here, so it keeps its linear tween.
