@@ -9,19 +9,14 @@ package com.yaz.launcher.feature.common
 //   ExtraLarge (the pane/card role, never a hand-written radius). A row that cannot be used is greyed and takes no tap.
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ShapeDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -29,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.yaz.launcher.feature.home.setInsets
 import com.yaz.launcher.ui.component.FloatingFrame
 import com.yaz.launcher.ui.component.FloatingTop
-import com.yaz.launcher.ui.component.ZoneSurface
+import com.yaz.launcher.ui.component.ListCapsule
 import com.yaz.launcher.ui.component.sinkClickable
 import com.yaz.launcher.ui.glass.LocalGlass
 import com.yaz.launcher.ui.glass.glassGround
@@ -75,26 +70,20 @@ fun ListRow(
     onClick: () -> Unit = {}
 ) {
     val shape = ShapeDefaults.ExtraLarge
-    ZoneSurface(
-        shape = shape,
+    // The kit's ListCapsule, as every app's lists; the tap, the long press and the sink stay this row's own.
+    ListCapsule(
         modifier = modifier
             .widthIn(max = ListWidth)
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.5f)
             .clip(shape)
-            .then(if (enabled) Modifier.sinkClickable(title, depth = 0.97f, onLongClick = onLongClick, onClick = onClick) else Modifier)
+            .then(if (enabled) Modifier.sinkClickable(title, depth = 0.97f, onLongClick = onLongClick, onClick = onClick) else Modifier),
+        onClick = null,
+        face = leading,
+        end = trailing
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp)
-        ) {
-            leading?.invoke()
-            Column(Modifier.weight(1f).padding(start = if (leading != null) 14.dp else 0.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                if (second != null) Text(second, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (third != null) Text(third, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            trailing?.invoke()
-        }
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        if (second != null) Text(second, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (third != null) Text(third, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
