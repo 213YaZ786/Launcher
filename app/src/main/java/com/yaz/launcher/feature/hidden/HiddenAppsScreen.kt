@@ -68,6 +68,8 @@ import com.yaz.launcher.feature.home.LocalIconStyle
 import com.yaz.launcher.feature.home.listKey
 import com.yaz.launcher.navigation.LocalReadableInset
 import com.yaz.launcher.ui.component.GlassSwitch
+import com.yaz.launcher.ui.component.ItemLeadingAvatarSize
+import com.yaz.launcher.ui.component.ListCapsule
 import com.yaz.launcher.ui.component.LoadingMark
 import com.yaz.launcher.ui.component.WholeText
 import androidx.compose.foundation.layout.FlowRow
@@ -215,38 +217,46 @@ fun HiddenAppsContent(
 }
 
 // TrustAppsAdapter.ViewHolder.bind: the icon, the label, the hidden switch, the protected switch shown only with a secure lock; a switch inverts its
-// flag ([TrustComponent.invertVisibility], [TrustComponent.invertProtection]) and tells the listener. The row is no zone: only the switches tap.
+// flag ([TrustComponent.invertVisibility], [TrustComponent.invertProtection]) and tells the listener. The line is every list's capsule, the kit's
+// ListCapsule, the icon as its face; the capsule itself does nothing: the switches alone tap.
+// https://raw.githubusercontent.com/213YaZ786/Dialer/main/app/src/main/java/com/yaz/dialer/feature/recents/RecentsScreen.kt#CallLine
+// not ported: CallLine (in app/src/main/java/com/yaz/launcher/ui/component/ListCapsule.kt#ListCapsule)
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ViewHolder(component: TrustComponent, hasSecureKeyguard: Boolean, listener: Listener) {
     val haptics = rememberHaptics()
-    // The switches, one group, go under the name at the end of the row when the name's longest word does not fit beside them; else they stay beside
-    // it, the name keeping the free width.
-    // https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/foundation/foundation-layout/src/commonMain/kotlin/androidx/compose/foundation/layout/FlowLayout.kt#FlowRow
-    // not ported: FlowRow (platform: androidx library function)
-    FlowRow(
-        modifier = Modifier.widthIn(max = ListWidth).fillMaxWidth().padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.End,
-        itemVerticalAlignment = Alignment.CenterVertically
+    ListCapsule(
+        modifier = Modifier.widthIn(max = ListWidth).fillMaxWidth(),
+        onClick = null,
+        face = { AppIcon(component.entry, ItemLeadingAvatarSize) }
     ) {
-        // As high as its line, so the icon and the name centre in the row's whole height, to the pixel.
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).fillMaxRowHeight()) {
-            AppIcon(component.entry, 48.dp)
-            // A word wider than its line shrinks before it breaks: the kit's WholeText, BasicText's own parameters.
-            // https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/text/BasicText.kt#BasicText
-            // not ported: BasicText (in app/src/main/java/com/yaz/launcher/ui/component/GroupLabelSize.kt#WholeText)
-            WholeText(component.label, MaterialTheme.typography.titleMedium, Modifier.weight(1f).padding(start = 14.dp))
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (hasSecureKeyguard) {
-                TrustSwitch(stringResource(R.string.hidden_protect), component, component.isProtected, "protect:" + component.packageName) {
-                    haptics.done()
-                    listener.onProtectedItemChanged(component.invertProtection())
-                }
+        // The switches, one group, go under the name at the end of the row when the name's longest word does not fit beside them; else they stay
+        // beside it, the name keeping the free width.
+        // https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/foundation/foundation-layout/src/commonMain/kotlin/androidx/compose/foundation/layout/FlowLayout.kt#FlowRow
+        // not ported: FlowRow (platform: androidx library function)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) {
+            // As high as its line, so the name centres in the row's whole height, to the pixel.
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).fillMaxRowHeight()) {
+                // A word wider than its line shrinks before it breaks: the kit's WholeText, BasicText's own parameters.
+                // https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/text/BasicText.kt#BasicText
+                // not ported: BasicText (in app/src/main/java/com/yaz/launcher/ui/component/GroupLabelSize.kt#WholeText)
+                WholeText(component.label, MaterialTheme.typography.titleMedium, Modifier.weight(1f))
             }
-            TrustSwitch(stringResource(R.string.menu_hide), component, component.isHidden, "hide:" + component.packageName) {
-                haptics.done()
-                listener.onHiddenItemChanged(component.invertVisibility())
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (hasSecureKeyguard) {
+                    TrustSwitch(stringResource(R.string.hidden_protect), component, component.isProtected, "protect:" + component.packageName) {
+                        haptics.done()
+                        listener.onProtectedItemChanged(component.invertProtection())
+                    }
+                }
+                TrustSwitch(stringResource(R.string.menu_hide), component, component.isHidden, "hide:" + component.packageName) {
+                    haptics.done()
+                    listener.onHiddenItemChanged(component.invertVisibility())
+                }
             }
         }
     }

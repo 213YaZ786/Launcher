@@ -467,9 +467,10 @@ class PanesOverKitListsTest {
         }.minByOrNull { it.boundsInRoot.height }
     }
 
+    // Only what the window shows: a control clipped out whole has empty bounds, at 0. https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/ui/ui-test/src/commonMain/kotlin/androidx/compose/ui/test/BoundsAssertions.kt#getBoundsInRoot
     private fun clicks(): List<SemanticsNode> {
         val root = main()
-        return compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().filter { it.root == root.root }
+        return compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().filter { it.root == root.root && !it.boundsInRoot.isEmpty }
     }
 
     // A page at rest: no control starts above the header's bottom or sits under it. Scrolled to its last row: the header holds no control (a title
