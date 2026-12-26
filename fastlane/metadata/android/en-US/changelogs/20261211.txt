@@ -1,0 +1,6 @@
+New
+The settings have the same background and list cards as our other apps.
+Hidden and protected apps: each app is on its own card.
+
+Fixes
+Headings and texts read well over the background.
